@@ -417,8 +417,9 @@ function initKelpForestScene() {
     elapsed += dt;
     KELP_UNIFORMS.uTime.value = elapsed;
 
-    // Step real NOAA 46060 2D FFT Ocean solver (<0.35ms CPU)
+    // Step real NOAA 46060 2D FFT Ocean solver (<0.35ms CPU) & 17-kelp buoyant chains
     fftOcean.update(elapsed);
+    if (giantKelp.update) giantKelp.update(dt, KELP_UNIFORMS.uCurrentStr.value);
 
     if (camAnim) {
       camAnim.t = Math.min(1.0, camAnim.t + dt * 1.4);

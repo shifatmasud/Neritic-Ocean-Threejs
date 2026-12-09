@@ -40,7 +40,9 @@ function buildKelpBladeTexture() {
   for (let i = 0; i <= steps; i++) {
     const v = i / steps;
     const y = h * (1.0 - v);
-    const baseEnv = Math.sin(Math.pow(v, 0.58) * Math.PI) * (1.0 - 0.12 * v);
+    const leafEnv = Math.sin(Math.pow(v, 0.58) * Math.PI) * (1.0 - 0.12 * v);
+    const petioleEnv = 0.13 * Math.max(0.0, 1.0 - v * 3.5);
+    const baseEnv = Math.max(leafEnv, petioleEnv);
     const leftRuf = 1.0 + 0.18 * Math.sin(v * 22.0 + 0.4) + 0.07 * Math.sin(v * 48.0);
     const rightRuf = 1.0 + 0.18 * Math.sin(v * 20.5 + 2.2) + 0.07 * Math.sin(v * 44.0);
     const halfWL = (w * 0.36) * baseEnv * leftRuf;

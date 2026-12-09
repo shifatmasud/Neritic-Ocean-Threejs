@@ -114,7 +114,7 @@ export function createSeabedAndRocks(stalks = []) {
         float grassPatch = evalSeagrassPatchMask(vWorldPos.xz);
         float mottle = 0.65 + 0.70 * dot(sandUltra, vec3(0.333));
         vec3 greenTurf = evalSharedSeagrassTurfAlbedo(vWorldPos.xz) * mottle;
-        vec3 albedo = mix(sandAlbedo, greenTurf, smoothstep(0.22, 0.72, grassPatch));
+        vec3 albedo = mix(sandAlbedo, greenTurf, smoothstep(0.30, 0.58, grassPatch));
 
         vec3 nMap = texture(tSandNor, fineUv).xyz * 2.0 - 1.0;
         float rippleSlope = cos(vWorldPos.z * 2.8 + sin(vWorldPos.x * 0.6) * 1.5) * 0.24;
