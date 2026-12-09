@@ -13,13 +13,15 @@ import { createUnderstorySeaweeds } from './understorySeaweeds.js';
 import { createWaterSurfaceAndRays } from './waterSurfaceAndRays.js';
 import { createMarineLife } from './marineLife.js';
 
-// Art-directed camera presets matching the reference underwater kelp corridor + 360 exploration
+// Art-directed underwater + above-water open ocean camera presets
 const CAMERA_PRESETS = {
-  corridor: { label: 'Kelp Corridor',  pos: [0.0, 2.55, 13.6],  target: [0.0, 4.35, -18.0] },
-  canopy:   { label: 'Sunlit Canopy',  pos: [-0.8, 3.80, 9.2],  target: [0.6, 10.6, -12.0] },
-  reef:     { label: 'Reef Floor',     pos: [-1.4, 1.35, 11.4], target: [1.8, 1.05, 2.0] },
-  school:   { label: 'Silver School',  pos: [2.2, 4.30, -2.5],  target: [0.6, 4.65, -20.0] },
-  reverse:  { label: 'Looking Back',   pos: [0.4, 3.20, -14.0], target: [0.0, 4.00, 10.0] },
+  corridor: { label: 'Kelp Corridor',  pos: [0.0, 2.55, 13.6],   target: [0.0, 4.35, -18.0] },
+  canopy:   { label: 'Sunlit Canopy',  pos: [-0.8, 3.80, 9.2],   target: [0.6, 10.6, -12.0] },
+  surface:  { label: 'Above Ocean',    pos: [0.0, 15.6, 18.0],   target: [0.0, 15.2, -34.0] },
+  aerial:   { label: 'Ocean Horizon',  pos: [-10.0, 20.5, 24.0], target: [0.0, 15.0, -30.0] },
+  reef:     { label: 'Reef Floor',     pos: [-1.4, 1.35, 11.4],  target: [1.8, 1.05, 2.0] },
+  school:   { label: 'Silver School',  pos: [2.2, 4.30, -2.5],   target: [0.6, 4.65, -20.0] },
+  reverse:  { label: 'Looking Back',   pos: [0.4, 3.20, -14.0],  target: [0.0, 4.00, 10.0] },
 };
 
 // Cozy gentle underwater hydrophone ambient audio
@@ -104,7 +106,7 @@ function initKelpForestScene() {
   const scene = new THREE.Scene();
 
   const isPortrait = (width / Math.max(1, height)) < 0.75;
-  const camera = new THREE.PerspectiveCamera(isPortrait ? 56 : 46, width / height, 0.2, 160);
+  const camera = new THREE.PerspectiveCamera(isPortrait ? 56 : 46, width / height, 0.2, 420);
   camera.position.set(...CAMERA_PRESETS.corridor.pos);
   camera.lookAt(...CAMERA_PRESETS.corridor.target);
 
@@ -114,9 +116,9 @@ function initKelpForestScene() {
   controls.enabled = false; // Matches Meadow-Lake-Threejs default Locked/Orbit toggle!
   controls.dampingFactor = 0.06;
   controls.minDistance = 4.0;
-  controls.maxDistance = 42.0;
-  controls.maxPolarAngle = Math.PI * 0.72;
-  controls.minPolarAngle = Math.PI * 0.16;
+  controls.maxDistance = 68.0;
+  controls.maxPolarAngle = Math.PI * 0.86;
+  controls.minPolarAngle = Math.PI * 0.06;
   controls.update();
 
   // Real NOAA NDBC 46060 2D FFT Ocean Solver from Arctic-Sea-Threejs (N=64, <0.35ms CPU!)
@@ -127,18 +129,19 @@ function initKelpForestScene() {
   const reflW = isMobileDev ? 240 : 320;
   const reflH = isMobileDev ? 135 : 180;
   const reflectRT = new THREE.WebGLRenderTarget(reflW, reflH, {
-    minFilter: THREE.LinearFilter,
+    minFilter: THREE.LinearMipmapLinearFilter,
     magFilter: THREE.LinearFilter,
+    generateMipmaps: true,
     type: THREE.HalfFloatType,
   });
-  const reflCam = new THREE.PerspectiveCamera(camera.fov, camera.aspect, camera.near, camera.far);
+  const reflCam = new THREE.PerspectiveCamera(camera.fov, camera.aspect, camera.near, 220);
   reflCam.layers.set(1);
   const _camDir = new THREE.Vector3();
   const _reflLook = new THREE.Vector3();
   const _reflMat = new THREE.Matrix4();
   let reflDirty = true;
 
-  // Build underwater kelp forest modules
+  // Build underwater + open-ocean surface modules
   const waterAndRays = createWaterSurfaceAndRays(fftOcean, reflectRT.texture);
   scene.add(waterAndRays.group);
 
@@ -153,7 +156,7 @@ function initKelpForestScene() {
   const marineLife = createMarineLife();
   scene.add(marineLife.group);
 
-  // Single-Pass Cozy Underwater Post-FX: 5-tap FXAA + Soft Sunlit Bloom + Filmic Grade
+  // Single-Pass Cozy Underwater + Above-Water Post-FX: 5-tap FXAA + Soft Sunlit Bloom + Filmic Grade
   const rtW = Math.max(1, Math.round(width * curDpr));
   const rtH = Math.max(1, Math.round(height * curDpr));
   const postRT = new THREE.WebGLRenderTarget(rtW, rtH, {
@@ -172,7 +175,7 @@ function initKelpForestScene() {
       tDiffuse:     { value: postRT.texture },
       uTexelSize:   { value: new THREE.Vector2(1.0 / rtW, 1.0 / rtH) },
       uExposure:    { value: DEFAULT_EXPOSURE },
-      uBloomWeight: { value: 0.24 },
+      uBloomWeight: { value: 0.22 },
     },
     vertexShader: /* glsl */ `out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
     fragmentShader: /* glsl */ `
@@ -211,23 +214,23 @@ function initKelpForestScene() {
           col = (luma(b) < lMin || luma(b) > lMax) ? a : b;
         }
 
-        // 2. Soft sunlit Snell's window glow
+        // 2. Soft sunlit Snell's window & ocean sun-glitter bloom
         vec2 bOff = uTexelSize * 6.5;
         vec3 bSum = vec3(0.0);
-        bSum += max(texture(tDiffuse, vUv + vec2( bOff.x,  bOff.y)).rgb - 0.76, 0.0);
-        bSum += max(texture(tDiffuse, vUv + vec2(-bOff.x,  bOff.y)).rgb - 0.76, 0.0);
-        bSum += max(texture(tDiffuse, vUv + vec2( bOff.x, -bOff.y)).rgb - 0.76, 0.0);
-        bSum += max(texture(tDiffuse, vUv + vec2(-bOff.x, -bOff.y)).rgb - 0.76, 0.0);
+        bSum += max(texture(tDiffuse, vUv + vec2( bOff.x,  bOff.y)).rgb - 0.84, 0.0);
+        bSum += max(texture(tDiffuse, vUv + vec2(-bOff.x,  bOff.y)).rgb - 0.84, 0.0);
+        bSum += max(texture(tDiffuse, vUv + vec2( bOff.x, -bOff.y)).rgb - 0.84, 0.0);
+        bSum += max(texture(tDiffuse, vUv + vec2(-bOff.x, -bOff.y)).rgb - 0.84, 0.0);
         col += bSum * 0.25 * uBloomWeight;
 
-        // 3. Filmic underwater contrast grade
+        // 3. Filmic contrast grade
         col *= uExposure;
         col = acesFilm(col);
-        col = pow(max(col, vec3(0.0)), vec3(1.06));
+        col = pow(max(col, vec3(0.0)), vec3(1.05));
 
         vec2 q = vUv - 0.5;
-        float vig = 1.0 - dot(q, q) * 0.30;
-        col *= clamp(vig, 0.80, 1.0);
+        float vig = 1.0 - dot(q, q) * 0.26;
+        col *= clamp(vig, 0.82, 1.0);
 
         col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
         fragColor = vec4(col, 1.0);
@@ -297,7 +300,7 @@ function initKelpForestScene() {
   const panel = document.createElement('div');
   panel.className = 'hud-panel';
   panel.style.display = 'none';
-  const visiblePresets = ['corridor', 'canopy', 'reef', 'school'];
+  const visiblePresets = ['corridor', 'canopy', 'surface', 'aerial', 'reef', 'school'];
   const presetBtnsHtml = visiblePresets
     .map((k) => `<button type="button" class="preset-btn ${k === 'corridor' ? 'active' : ''}" data-preset="${k}">${CAMERA_PRESETS[k].label}</button>`)
     .join('');
@@ -350,11 +353,11 @@ function initKelpForestScene() {
 
   document.getElementById('inp-sun').addEventListener('input', (e) => {
     const t = parseFloat(e.target.value);
-    const dx = (t - 0.5) * 0.90;
-    const dy = 0.72 + Math.sin(t * Math.PI) * 0.24;
-    const dz = -0.34;
+    const dx = (t - 0.5) * 1.15;
+    const dy = 0.24 + Math.sin(t * Math.PI) * 0.70;
+    const dz = -0.34 - (1.0 - Math.sin(t * Math.PI)) * 0.48;
     KELP_UNIFORMS.uSunDir.value.set(dx, dy, dz).normalize();
-    KELP_UNIFORMS.uSunIntensity.value = 0.76 + Math.sin(t * Math.PI) * 0.28;
+    KELP_UNIFORMS.uSunIntensity.value = 0.78 + Math.sin(t * Math.PI) * 0.24;
   });
 
   panel.querySelectorAll('.preset-btn').forEach((btn) => {
@@ -414,6 +417,13 @@ function initKelpForestScene() {
     canvasPixels: rtW * rtH,
     setPreset: (k) => setCameraPreset(k, true),
     setTime: (t) => { elapsed = t; KELP_UNIFORMS.uTime.value = t; fftOcean.update(t); },
+    setSunArc: (t) => {
+      const dx = (t - 0.5) * 1.15;
+      const dy = 0.24 + Math.sin(t * Math.PI) * 0.70;
+      const dz = -0.34 - (1.0 - Math.sin(t * Math.PI)) * 0.48;
+      KELP_UNIFORMS.uSunDir.value.set(dx, dy, dz).normalize();
+      KELP_UNIFORMS.uSunIntensity.value = 0.78 + Math.sin(t * Math.PI) * 0.24;
+    },
     hideUI: () => {
       hudPill.style.display = 'none';
       panel.style.display = 'none';
@@ -424,6 +434,7 @@ function initKelpForestScene() {
 
   const params = new URLSearchParams(window.location.search);
   if (params.get('preset')) setCameraPreset(params.get('preset'), true);
+  if (params.get('sun')) telemetry.setSunArc(parseFloat(params.get('sun')));
   if (params.get('noui') === '1') telemetry.hideUI();
 
   function animate(now) {
@@ -446,15 +457,19 @@ function initKelpForestScene() {
     }
     controls.update();
 
-    // Update real planar underwater reflection (mirrors camera across y = SURFACE_Y; 2-frame cadence)
-    if (camera.position.y < SURFACE_Y - 0.15 && (reflDirty || (frameCount % 2 === 0))) {
+    const isAboveWater = camera.position.y >= SURFACE_Y - 0.02;
+    waterAndRays.rayInst.visible = !isAboveWater;
+    if (marineLife.setAboveWater) marineLife.setAboveWater(isAboveWater);
+
+    // Update real planar underwater reflection only when below water (2-frame cadence)
+    if (!isAboveWater && (reflDirty || (frameCount % 2 === 0))) {
       reflDirty = false;
       camera.updateMatrixWorld();
       camera.getWorldDirection(_camDir);
       reflCam.fov = camera.fov;
       reflCam.aspect = camera.aspect;
       reflCam.near = camera.near;
-      reflCam.far = camera.far;
+      reflCam.far = 220;
       reflCam.position.set(camera.position.x, 2.0 * SURFACE_Y - camera.position.y, camera.position.z);
       _reflLook.set(
         reflCam.position.x + _camDir.x * 20.0,

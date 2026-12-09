@@ -353,5 +353,10 @@ export function createMarineLife() {
   motes.updateMatrix();
   group.add(motes);
 
-  return { group };
+  function setAboveWater(above) {
+    bubbleInst.visible = !above;
+    motes.visible = !above;
+  }
+
+  return { group, setAboveWater };
 }

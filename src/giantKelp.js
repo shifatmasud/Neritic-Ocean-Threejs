@@ -52,7 +52,7 @@ class KelpChains {
     this.specs = specs;
     this.nodes = nodes;
     this.ground = groundFn;
-    this.ceiling = SURFACE_Y - 0.10;
+    this.ceiling = SURFACE_Y - 0.72;
     this.dragRoot = 1.6;
     this.dragTip = 3.0;
     this.time = 0;
@@ -401,7 +401,7 @@ function create17KelpMaterials() {
 
         vec3 placed = aBase.xyz + centre + across * (w * W) + N * bulge;
         // Canopy blades lie naturally flat just under the sea surface!
-        placed.y = min(placed.y, uSurfaceY - 0.04);
+        placed.y = min(placed.y, uSurfaceY - 0.62);
 
         // Analytical ruffle slope tilts the normal so light dances on every edge wave
         float dW = W * 0.84 * w * sin(u * freq + phase * 3.0)

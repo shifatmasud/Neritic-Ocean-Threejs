@@ -2,10 +2,7 @@ import * as THREE from 'three';
 import { SEABED_SCAN_URIS } from './seabedTextures.js';
 
 // =========================================================================
-// SUNLIT KELP FOREST — V7 SHARED GREEN SEAGRASS TURF & 1:1 ROOT MATCHING
-// Inspired by Meadow-Lake-Threejs SHARED_TURF_ALBEDO_GLSL:
-// Both the seabed floor AND 3D modeled seagrass roots evaluate the EXACT
-// same green turf color & organic patch mask so grass roots and floor match 1:1!
+// SUNLIT KELP FOREST — V20 SHARED DAY SKY, OPEN OCEAN & SEAGRASS TURF
 // =========================================================================
 
 export const SURFACE_Y = 12.2;
@@ -75,11 +72,9 @@ function jsNoise2(x, z) {
 export function getSeagrassPatchMask(x, z) {
   const cx = getCorridorCenterX(z);
   const distFromPath = Math.abs(x - cx);
-  // Organic multi-scale seagrass drift noise (identical formula to GLSL!)
   const n1 = jsNoise2(x * 0.34 + 3.1, z * 0.34 + 1.7);
   const n2 = jsNoise2(x * 0.82 - 2.4, z * 0.82 + 4.3);
   const patchN = n1 * 0.65 + n2 * 0.35;
-  // Dense green seagrass carpets along both flanks + soft organic patches encroaching on corridor edges!
   const flankBias = smoothstep(1.25, 3.8, distFromPath);
   const edgePatch = smoothstep(0.56, 0.76, patchN) * smoothstep(0.55, 1.8, distFromPath);
   return clamp(Math.max(flankBias * smoothstep(0.30, 0.56, patchN), edgePatch), 0.0, 1.0);
@@ -120,6 +115,84 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
     );
   }
 
+  float skyCloudFbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.52;
+    const mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
+    for (int i = 0; i < 4; i++) {
+      v += a * sgNoise2(p);
+      p = m * p * 2.04 + vec2(1.73, -2.27);
+      a *= 0.48;
+    }
+    return v;
+  }
+
+  // Unified 360-degree sunlit coastal open-ocean day sky:
+  // Shared 1:1 by the above-water sky dome, above-water ocean reflections,
+  // and underwater Snell's-window refracted sky!
+  vec3 evalCoastalDaySky(vec3 airDir, bool includeSunDisc) {
+    vec3 d = normalize(airDir);
+    float elev = clamp(d.y, 0.0, 1.0);
+    float sunAlign = max(dot(d, uSunDir), 0.0);
+
+    // 1. Vivid clear-day Rayleigh azure zenith -> bright cerulean mid-sky -> crisp sunlit marine horizon
+    vec3 zenithCol = vec3(0.035, 0.21, 0.72);
+    vec3 midSkyCol = vec3(0.10, 0.42, 0.86);
+    vec3 horizCol  = vec3(0.42, 0.72, 0.94);
+
+    float horizBand = pow(1.0 - elev, 5.2);
+    vec3 sky = mix(horizCol, midSkyCol, smoothstep(0.0, 0.24, elev));
+    sky = mix(sky, zenithCol, smoothstep(0.18, 0.76, elev));
+    // Warm golden atmospheric glow near sun azimuth
+    sky += vec3(0.14, 0.11, 0.05) * pow(sunAlign, 3.5) * (0.25 + 0.75 * horizBand);
+
+    // 2. Sculptural 3D-lit sunlit trade-wind cumulus + high wispy cirrus clouds
+    if (d.y > 0.004) {
+      vec2 cloudUv = d.xz / (elev + 0.17) * 0.34 + vec2(uTime * 0.006, -uTime * 0.003);
+      float macro = sgNoise2(cloudUv * 0.48 + vec2(1.4, -2.6));
+      float f1 = skyCloudFbm(cloudUv * 1.25);
+      float f2 = skyCloudFbm(cloudUv * 2.75 + vec2(4.7, -3.2));
+      float field = f1 * 0.68 + f2 * 0.32;
+      float cumDens = smoothstep(0.45, 0.73, field * (0.70 + 0.48 * macro));
+
+      // 2-tap directional sun self-shadowing along uSunDir.xz for crisp 3D cloud volume
+      vec2 sunStep = normalize(uSunDir.xz + vec2(0.01, -0.01)) * 0.095;
+      float fSun = skyCloudFbm((cloudUv + sunStep) * 1.25) * 0.68
+                 + skyCloudFbm((cloudUv + sunStep) * 2.75 + vec2(4.7, -3.2)) * 0.32;
+      float densSun = smoothstep(0.45, 0.73, fSun * (0.70 + 0.48 * macro));
+      float litTop = clamp((cumDens - densSun) * 2.8 + 0.56, 0.0, 1.0);
+
+      // Cool azure-slate undersides vs bright sunlit white tops
+      vec3 cloudShadow = mix(vec3(0.28, 0.45, 0.68), vec3(0.52, 0.66, 0.82), elev);
+      vec3 cloudLit    = vec3(1.12, 1.10, 1.06);
+      vec3 cumCol = mix(cloudShadow, cloudLit, smoothstep(0.15, 0.92, litTop));
+      // Warm silver-lining forward scattering near sun
+      cumCol += vec3(0.28, 0.24, 0.16) * pow(sunAlign, 5.0) * (1.0 - cumDens * 0.45);
+
+      float horizFade = smoothstep(0.006, 0.085, elev);
+      sky = mix(sky, cumCol, cumDens * 0.90 * horizFade);
+
+      // High wispy cirrus streaks
+      vec2 cirUv = d.xz / (elev + 0.28) * vec2(0.30, 0.95) + vec2(uTime * 0.003, 0.0);
+      float cir = smoothstep(0.58, 0.84, skyCloudFbm(cirUv)) * smoothstep(0.06, 0.26, elev);
+      sky = mix(sky, vec3(0.96, 0.98, 1.02), cir * 0.28);
+    }
+
+    // 3. Solar disc + warm Mie forward-scattering aureole
+    float mieHalo = pow(sunAlign, 8.0) * 0.26 + pow(sunAlign, 40.0) * 0.55;
+    sky += vec3(1.00, 0.94, 0.78) * mieHalo;
+    if (includeSunDisc) {
+      float sunDisc = smoothstep(0.9978, 0.9994, sunAlign) * 3.4;
+      sky += vec3(1.25, 1.18, 0.98) * sunDisc;
+    }
+
+    // Delicate marine horizon band (keeps sky blue instead of washing out white)
+    vec3 mistCol = mix(vec3(0.54, 0.78, 0.95), vec3(0.84, 0.90, 0.92), pow(sunAlign, 3.0) * 0.35);
+    sky = mix(sky, mistCol, smoothstep(0.045, 0.0, elev) * 0.24);
+
+    return sky * uSunIntensity;
+  }
+
   // Exact shared seagrass patch mask (identical on seabed floor & CPU grass spawner!)
   float evalSeagrassPatchMask(vec2 xz) {
     float cx = sin(xz.y * 0.055 + 0.35) * 0.75 + cos(xz.y * 0.028) * 0.25;
@@ -137,7 +210,6 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
     float m1 = sgNoise2(xz * 0.18 + vec2(1.4, 5.2));
     float m2 = sgNoise2(xz * 0.48 + vec2(-3.1, 2.7));
     float mField = m1 * 0.62 + m2 * 0.38;
-    // Natural underwater coastal seagrass olive-green turf spectrum
     vec3 deepMoss  = vec3(0.055, 0.105, 0.045);
     vec3 midOlive  = vec3(0.105, 0.185, 0.068);
     vec3 sunOlive  = vec3(0.175, 0.265, 0.095);
@@ -177,6 +249,17 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
     vec3 toFrag = worldPos - camPos;
     float dist = length(toFrag);
     vec3 rayDir = toFrag / max(dist, 0.0001);
+
+    // When viewing underwater kelp/seabed from ABOVE the ocean surface, only attenuate
+    // along the true submerged path length beneath y = 12.2!
+    if (camPos.y >= 12.2) {
+      float subFrac = clamp((12.2 - worldPos.y) / max(0.05, camPos.y - worldPos.y), 0.0, 1.0);
+      float subDist = dist * subFrac;
+      vec3 trans = exp(-uSigma * subDist * 1.35);
+      vec3 deepScatter = mix(vec3(0.018, 0.14, 0.19), vec3(0.04, 0.28, 0.30), exp(-subDist * 0.10)) * uSunIntensity;
+      float fogAmt = 1.0 - exp(-subDist * 0.11);
+      return mix(color * trans, deepScatter, clamp(fogAmt, 0.0, 0.96));
+    }
 
     float dEff = max(0.0, dist - 4.4);
     vec3 trans = exp(-uSigma * dEff * 0.86);
