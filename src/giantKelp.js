@@ -9,17 +9,7 @@ import {
 } from './kelpConstants.js';
 
 // =========================================================================
-// GIANT KELP FOREST (Macrocystis pyrifera) — PORTED FROM codevember-2026/17-kelp
-// 1. Real physical Verlet / follow-the-leader buoyant chain solver (chains.ts):
-//    - Multiple stipes + side branches rising from each holdfast
-//    - Tall stipes reach SURFACE_Y and drape horizontally as a surface canopy!
-//    - Smoothed relative water stream drives dynamic blade alignment
-// 2. GPU Catmull-Rom smooth tubular stipes (aP0..aP3 with packed tapered radius)
-// 3. True 3D parametric Bezier-curved, ruffled, pocked, veined blades (ZERO alpha cards!)
-//    - Lance-shaped on a short stalk, streaming in the water current, analytical ruffle normals
-// 4. Glossy 3D pneumatocyst gas floats sharing the EXACT same aBase/aAxis/aOut buffers
-//    as every blade -> mathematically 100% connected to the stipe!
-// 5. Tangled branching 3D haptera holdfasts gripping the seabed rocks
+// GIANT KELP FOREST (Macrocystis pyrifera) — NATURAL FREE-SWAYING CANOPY
 // =========================================================================
 
 const NEAR_NODES = 22;
@@ -27,12 +17,10 @@ const FAR_NODES = 16;
 const STEP = 1 / 60;
 const MOST_SPEED = 0.52;
 
-// Smooth 3D underwater swell + subtle gentle current (graceful S-curve sway without over-bending)
 function flowAt(x, y, z, t, out, curStr, lag, pace) {
   const tt = t * pace + lag;
   const hNorm = Math.max(0, Math.min(1, y / SURFACE_Y));
   const hFac = 0.28 + 0.72 * Math.pow(hNorm, 0.95);
-  // Subtle depth-sheared travelling surge for stately swaying curves
   const depthWave = Math.sin(hNorm * Math.PI * 1.45 - tt * 0.72);
   const swellX = Math.sin(tt * 0.62 + z * 0.14 + x * 0.09 + hNorm * 1.5) * 0.20
                + depthWave * 0.11
@@ -40,11 +28,10 @@ function flowAt(x, y, z, t, out, curStr, lag, pace) {
   const swellZ = Math.cos(tt * 0.54 + x * 0.13 - z * 0.12 + hNorm * 1.3) * 0.14
                + Math.cos(hNorm * Math.PI * 1.25 - tt * 0.64) * 0.08;
   const swellY = Math.sin(tt * 0.76 + x * 0.16 + z * 0.14) * 0.04;
-  // Subtle prevailing drift so stipes rise tall with a natural gentle lean
   const s = (0.35 + 0.55 * curStr) * hFac;
-  out[0] = (0.09 + swellX) * s;
+  out[0] = (0.08 + swellX) * s;
   out[1] = swellY * s;
-  out[2] = (-0.04 + swellZ) * s;
+  out[2] = (-0.03 + swellZ) * s;
 }
 
 class KelpChains {
@@ -52,9 +39,9 @@ class KelpChains {
     this.specs = specs;
     this.nodes = nodes;
     this.ground = groundFn;
-    this.ceiling = SURFACE_Y - 0.72;
+    this.softBuoyTop = SURFACE_Y - 1.55;
     this.dragRoot = 1.6;
-    this.dragTip = 3.0;
+    this.dragTip = 2.9;
     this.time = 0;
     this.carry = 0;
     this.ticks = 0;
@@ -95,13 +82,12 @@ class KelpChains {
       for (let k = 0; k < nodes; k++) {
         const o = (i * nodes + k) * 3;
         this.position[o]     = s.root.x + lean.x * seg * k;
-        this.position[o + 1] = Math.min(this.ceiling, s.root.y + lean.y * seg * k);
+        this.position[o + 1] = s.root.y + lean.y * seg * k;
         this.position[o + 2] = s.root.z + lean.z * seg * k;
       }
     }
     this.previous.set(this.position);
 
-    // Pre-settle under real buoyant & current forces so frame 0 is already naturally draped!
     for (let s = 0; s < settleSteps; s++) this.step(STEP, 1.0);
     this.last.set(this.position);
     this.shown.set(this.position);
@@ -164,16 +150,12 @@ class KelpChains {
 
         const along = k / N;
         const drag = this.dragRoot + (this.dragTip - this.dragRoot) * along;
-        // Smoothly taper buoyancy near surface and add gentle canopy drift so stipes drape gracefully without kinking!
-        const surfProx = Math.max(0.0, Math.min(1.0, (this.ceiling - y) / 2.2));
-        const lift = spec.lift * (0.9 + along * 1.2) * (surfProx * surfProx * (3.0 - 2.0 * surfProx));
-        const canopyDrift = 1.0 - surfProx;
-        const wx = water[0] + canopyDrift * 0.34;
-        const wz = water[2] - canopyDrift * 0.16;
+        const upperFade = Math.max(0.0, Math.min(1.0, (this.softBuoyTop - y) / 1.8));
+        const lift = spec.lift * (0.85 + along * 1.05) * (0.25 + 0.75 * upperFade * upperFade * (3.0 - 2.0 * upperFade));
         q[o] = x; q[o + 1] = y; q[o + 2] = z;
-        p[o]     = x + vx * dt + (wx - vx) * drag * dt * dt;
+        p[o]     = x + vx * dt + (water[0] - vx) * drag * dt * dt;
         p[o + 1] = y + vy * dt + ((water[1] - vy) * drag + lift) * dt * dt;
-        p[o + 2] = z + vz * dt + (wz - vz) * drag * dt * dt;
+        p[o + 2] = z + vz * dt + (water[2] - vz) * drag * dt * dt;
       }
 
       const segLen = this.segment[i];
@@ -192,22 +174,6 @@ class KelpChains {
         q[o + 2] += (nz - p[o + 2]) * 0.9;
         p[o] = nx; p[o + 1] = ny; p[o + 2] = nz;
 
-        if (p[o + 1] > this.ceiling) {
-          p[o + 1] = this.ceiling;
-          const dyC = p[o + 1] - p[a + 1];
-          const hRem = Math.sqrt(Math.max(0.0, segLen * segLen - dyC * dyC));
-          const hdx = p[o] - p[a];
-          const hdz = p[o + 2] - p[a + 2];
-          const hCur = Math.hypot(hdx, hdz);
-          if (hCur > 1e-4) {
-            p[o]     = p[a]     + (hdx / hCur) * hRem;
-            p[o + 2] = p[a + 2] + (hdz / hCur) * hRem;
-          } else {
-            p[o]     = p[a]     + 0.88 * hRem;
-            p[o + 2] = p[a + 2] - 0.47 * hRem;
-          }
-          q[o] = p[o]; q[o + 1] = p[o + 1]; q[o + 2] = p[o + 2];
-        }
         const ground = this.ground(p[o], p[o + 2]) + 0.04;
         if (p[o + 1] < ground) {
           q[o + 1] += ground - p[o + 1];
@@ -218,7 +184,6 @@ class KelpChains {
   }
 }
 
-// Tapered tube along a 3D curve (from 17-kelp plants.tsx) for branching haptera holdfasts
 function buildTaperedTubeData(curve, segments, r0, r1, radial, outPos, outNorm, outIdx) {
   const frames = curve.computeFrenetFrames(segments, false);
   const p = new THREE.Vector3();
@@ -295,9 +260,6 @@ function buildHoldfastGeometry(plants, rng) {
   return geo;
 }
 
-// =========================================================================
-// GLSL3 MATERIALS (PORTED DIRECTLY FROM 17-kelp plants.tsx & shade.ts)
-// =========================================================================
 function create17KelpMaterials() {
   const stipeMat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -320,7 +282,7 @@ function create17KelpMaterials() {
         vec3 d = aP1.xyz * 3.0 - aP0.xyz - aP2.xyz * 3.0 + aP3.xyz;
         vec3 centre = (a + b * t + c * (t * t) + d * (t * t * t)) * 0.5;
         vec3 T = normalize(b + c * (2.0 * t) + d * (3.0 * t * t) + vec3(0.0, 1e-5, 0.0));
-        vec3 ref = abs(T.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+        vec3 ref = abs(T.z) > 0.94 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
         vec3 side = normalize(cross(T, ref));
         vec3 bi = cross(side, T);
         vec3 n = side * cos(ang) + bi * sin(ang);
@@ -342,15 +304,17 @@ function create17KelpMaterials() {
       void main() {
         vec3 N = normalize(vNormal);
         vec3 V = normalize(cameraPosition - vWorldPos);
-        float NdotL = max(dot(N, uSunDir), 0.0);
-        float hFrac = clamp(vWorldPos.y / 12.2, 0.0, 1.0);
-        vec3 baseCol = mix(vec3(0.18, 0.15, 0.04), vec3(0.46, 0.38, 0.10), smoothstep(0.0, 0.9, hFrac));
-        float into = pow(max(dot(-V, uSunDir), 0.0), 2.5);
-        vec3 through = baseCol * 0.35 * vec3(1.15, 1.0, 0.55) * (into * 0.85 + 0.08) * uSunIntensity;
+        vec3 sunDir = getUnderSunDir();
+        vec3 sunCol = evalBeerSun(vWorldPos.y);
+        float NdotL = max(dot(N, sunDir), 0.0);
+        float hFrac = clamp(vWorldPos.y / 10.6, 0.0, 1.0);
+        vec3 baseCol = mix(vec3(0.10, 0.09, 0.02), vec3(0.32, 0.25, 0.045), smoothstep(0.0, 0.9, hFrac));
+        float into = pow(max(dot(-V, sunDir), 0.0), 2.5);
+        vec3 through = baseCol * 0.42 * sunCol * vec3(1.18, 0.88, 0.28) * (into * 0.90 + 0.05) * uSunIntensity;
         BakedGISample gi = sampleBakedGI(vWorldPos, N);
-        float giSun = mix(0.38, 1.08, gi.sunTrans);
+        float giSun = mix(0.28, 1.10, gi.sunTrans);
         float caust = sampleOrganicCaustics(vWorldPos, uTime) * max(0.0, N.y * 0.5 + 0.5) * giSun;
-        vec3 lit = baseCol * ((0.16 + 0.86 * NdotL) * giSun * uSunIntensity + gi.indirect * 0.92 + caust * 0.55 * uSunIntensity) + through * giSun;
+        vec3 lit = baseCol * (sunCol * (0.05 + 0.96 * NdotL) * giSun * uSunIntensity + gi.indirect * 0.54 + sunCol * caust * 0.48 * uSunIntensity) + through * giSun;
         fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
       }
     `,
@@ -359,18 +323,14 @@ function create17KelpMaterials() {
   const bladeMat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     side: THREE.DoubleSide,
-    uniforms: {
-      ...KELP_UNIFORMS,
-      uSurfaceY: { value: SURFACE_Y },
-    },
+    uniforms: { ...KELP_UNIFORMS },
     vertexShader: /* glsl */ `
       ${UNDERWATER_GLSL_COMMON}
-      uniform float uSurfaceY;
 
-      in vec4 aBase; // xyz = stipe node pos, w = blade length L
-      in vec4 aAxis; // xyz = stipe tangent,  w = phase
-      in vec4 aFlow; // xyz = relative stream, w = blade half-width
-      in vec4 aOut;  // xyz = outward dir
+      in vec4 aBase;
+      in vec4 aAxis;
+      in vec4 aFlow;
+      in vec4 aOut;
 
       out vec3 vWorldPos;
       out vec3 vNormal;
@@ -379,16 +339,16 @@ function create17KelpMaterials() {
       out float vCaust;
 
       void main() {
-        float u = position.x; // 0 = stalk on float, 1 = tip
-        float w = position.y; // -1..+1 across width
+        float u = position.x;
+        float w = position.y;
         float L = aBase.w;
         float phase = aAxis.w;
         float halfW = aFlow.w;
 
         vec3 axis = normalize(aAxis.xyz + vec3(0.0, 1e-4, 0.0));
         vec3 outward = normalize(aOut.xyz + vec3(1e-4, 0.0, 0.0));
-        vec3 startDir = normalize(axis * 0.52 + outward * 0.88);
-        vec3 carried = normalize(axis * 0.40 + outward * 0.58 + aFlow.xyz * 1.35 + vec3(0.0, -0.06, 0.0));
+        vec3 startDir = normalize(axis * 0.48 + outward * 0.88);
+        vec3 carried = normalize(axis * 0.34 + outward * 0.60 + aFlow.xyz * 1.35 + vec3(0.0, -0.10, 0.0));
 
         vec3 P1 = startDir * (L * 0.36);
         vec3 P2 = carried * L;
@@ -398,7 +358,6 @@ function create17KelpMaterials() {
         vec3 flatDir = normalize(cross(axis, outward) + vec3(1e-4, 0.0, 0.0));
         vec3 N = normalize(cross(T, flatDir));
 
-        // Slow botanical twist along length + traveling flutter wave from stalk to tip
         float twist = sin(u * 2.6 + phase) * 0.68;
         vec3 across = normalize(cross(N, T));
         float ct = cos(twist), st = sin(twist);
@@ -409,20 +368,15 @@ function create17KelpMaterials() {
         float flutter = sin(uTime * 1.45 + phase - u * 5.2) * (L * 0.036) * (u * u);
         centre += N * flutter;
 
-        // Exact 17-kelp lance-shaped width profile on a short stalk (smoothly attached at u=0!)
         float W = halfW * smoothstep(0.0, 0.09, u) * pow(max(sin((u * 0.92 + 0.06) * 3.14159265), 0.0), 0.70);
 
-        // 3D ruffled edges + bullate pocks in rows across the blade face
         float freq = L * 36.0;
         float ruffle = W * 0.42 * (w * w) * sin(u * freq + phase * 3.0);
         float pock = W * 0.05 * sin(u * freq * 2.7) * cos(w * 9.0);
         float bulge = ruffle + pock;
 
         vec3 placed = aBase.xyz + centre + across * (w * W) + N * bulge;
-        // Canopy blades lie naturally flat just under the sea surface!
-        placed.y = min(placed.y, uSurfaceY - 0.62);
 
-        // Analytical ruffle slope tilts the normal so light dances on every edge wave
         float dW = W * 0.84 * w * sin(u * freq + phase * 3.0)
                  - W * 0.45 * sin(u * freq * 2.7) * sin(w * 9.0);
         float dU = W * 0.42 * (w * w) * freq * cos(u * freq + phase * 3.0);
@@ -456,56 +410,55 @@ function create17KelpMaterials() {
         if (!gl_FrontFacing) N = -N;
         vec3 across = normalize(vAcross);
         vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 sunDir = getUnderSunDir();
+        vec3 sunCol = evalBeerSun(vWorldPos.y);
         float camDist = length(cameraPosition - vWorldPos);
 
-        // Close-up procedural longitudinal veins & micro-crinkles (from 17-kelp plants.tsx!)
         float close = smoothstep(3.8, 1.0, camDist);
         float veinPhase = w * (30.0 - u * 8.0) + sin(u * 9.0) * 0.5;
         float vein = smoothstep(0.55, 0.95, cos(veinPhase));
         float crinkle = sin(u * 170.0 + w * 6.0) * 0.5;
         N = normalize(N - across * (sin(veinPhase) * 0.28 * close) + across * (crinkle * 0.08 * close));
 
-        // Exact 17-kelp botanical blade coloration (Fn_tone): darker stalk & midrib, streaked, paler edges
         float streak = sin(w * 37.0 + sin(u * 11.0) * 2.0) * 0.06 + 0.97;
         float blotch = sin(u * 23.0 + w * 3.0) * sin(u * 7.3) * 0.08 + 1.0;
-        float middle = 1.0 - pow(1.0 - abs(w), 6.0) * 0.18;
-        float edge = smoothstep(0.70, 1.0, abs(w)) * 0.25 + 1.0;
-        float toTip = mix(0.62, 1.14, smoothstep(0.0, 0.50, u));
-        float heightGlow = smoothstep(0.05, 0.92, clamp(vWorldPos.y / 12.2, 0.0, 1.0));
+        float middle = 1.0 - pow(1.0 - abs(w), 6.0) * 0.22;
+        float edge = smoothstep(0.68, 1.0, abs(w)) * 0.28 + 1.0;
+        float toTip = mix(0.60, 1.15, smoothstep(0.0, 0.50, u));
+        float heightGlow = smoothstep(0.05, 0.92, clamp(vWorldPos.y / 10.6, 0.0, 1.0));
 
-        // Rich golden-ochre Macrocystis pyrifera pigmentation
-        vec3 baseBlade = mix(vec3(0.28, 0.24, 0.05), vec3(0.50, 0.41, 0.08), 0.28 + 0.72 * heightGlow);
-        vec3 tone = baseBlade * streak * blotch * middle * edge * toTip * (1.0 - vein * close * 0.22);
+        // Authentic Macrocystis pyrifera rich dark olive-umber shadows -> burnished golden-ochre sunlit canopy!
+        vec3 baseBlade = mix(vec3(0.065, 0.070, 0.012), vec3(0.28, 0.21, 0.024), 0.20 + 0.80 * heightGlow);
+        vec3 tone = baseBlade * streak * blotch * middle * edge * toTip * (1.0 - vein * close * 0.26);
 
-        float NdotL = max(dot(N, uSunDir), 0.0);
-        float wrapL = max(0.0, (dot(N, uSunDir) + 0.28) / 1.28);
+        // Rich sculptural contrast: deep dark-olive undersides vs bright sunlit faces
+        float wrapL = max(0.0, (dot(N, sunDir) + 0.10) / 1.10);
         BakedGISample gi = sampleBakedGI(vWorldPos, N);
-        float giSun = mix(0.42, 1.10, gi.sunTrans);
-        vec3 sunDirect = vec3(1.22, 1.04, 0.64) * (0.24 + 0.88 * wrapL) * (0.52 + 0.58 * heightGlow) * giSun * uSunIntensity;
-        vec3 ambient = gi.indirect * 0.96 + gi.floorBounce * smoothstep(0.30, -0.55, N.y) * 0.32;
+        float giSun = mix(0.20, 1.16, gi.sunTrans);
+        vec3 sunDirect = sunCol * (0.03 + 1.12 * wrapL) * (0.52 + 0.56 * heightGlow) * giSun * uSunIntensity;
+        vec3 ambient = gi.indirect * 0.32 + gi.floorBounce * smoothstep(0.30, -0.55, N.y) * 0.18;
 
-        // Physically-inspired botanical Subsurface Scattering (SSS):
-        // Thicker olive-amber midrib & stalk vs glowing honey-gold translucent ruffled edges & tips!
-        float thickness = mix(0.24, 1.0, pow(1.0 - abs(w), 1.6)) * mix(1.0, 0.38, smoothstep(0.15, 0.95, u));
-        float translucency = 1.0 - thickness * 0.65;
-        vec3 sssDir = normalize(uSunDir + N * 0.36);
-        float backScatter = pow(clamp(dot(V, -sssDir), 0.0, 1.0), 2.2);
-        float wrapTrans = pow(max(0.0, dot(-N, uSunDir) * 0.55 + 0.45), 1.5);
-        float rimTrans = pow(1.0 - max(dot(N, V), 0.0), 2.0);
-        vec3 sssTint = mix(vec3(0.96, 0.66, 0.08), vec3(1.24, 0.98, 0.22), translucency);
-        vec3 sss = tone * sssTint * (0.34 * wrapTrans + 1.45 * backScatter + 0.52 * rimTrans) * translucency * (0.50 + 0.65 * heightGlow) * uSunIntensity;
+        // Glowing honey-amber backlit subsurface scattering through translucent ruffled edges
+        float thickness = mix(0.20, 1.0, pow(1.0 - abs(w), 1.6)) * mix(1.0, 0.34, smoothstep(0.15, 0.95, u));
+        float translucency = 1.0 - thickness * 0.70;
+        vec3 sssDir = normalize(sunDir + N * 0.32);
+        float backScatter = pow(clamp(dot(V, -sssDir), 0.0, 1.0), 2.4);
+        float wrapTrans = pow(max(0.0, dot(-N, sunDir) * 0.55 + 0.45), 2.0);
+        float rimTrans = pow(1.0 - max(dot(N, V), 0.0), 2.3);
+        vec3 sssTint = mix(vec3(1.22, 0.66, 0.04), vec3(1.62, 1.12, 0.14), translucency) * sunCol;
+        vec3 sss = tone * sssTint * (0.14 * wrapTrans + 2.15 * backScatter + 0.62 * rimTrans) * translucency * (0.48 + 0.68 * heightGlow) * giSun * uSunIntensity;
 
-        // Wet mucilage specular highlight
-        vec3 H = normalize(uSunDir + V);
-        float spec = pow(max(dot(N, H), 0.0), 30.0) * 0.42 * (0.45 + 0.55 * heightGlow) * uSunIntensity;
+        // Crisp wet mucilage specular highlight
+        vec3 H = normalize(sunDir + V);
+        float spec = pow(max(dot(N, H), 0.0), 46.0) * 0.56 * (0.45 + 0.55 * heightGlow) * giSun * uSunIntensity;
 
-        vec3 lit = tone * (sunDirect + ambient + vec3(0.95, 0.96, 0.78) * vCaust * 0.85) + sss + vec3(1.0, 0.92, 0.52) * spec;
+        vec3 caustCol = sunCol * vCaust * giSun * 0.95 * uSunIntensity;
+        vec3 lit = tone * (sunDirect + ambient + caustCol) + sss + sunCol * vec3(1.0, 0.94, 0.64) * spec;
         fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
       }
     `,
   });
 
-  // Glossy 3D pneumatocyst gas floats sharing aBase/aAxis/aOut with every blade!
   const floatMat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     uniforms: { ...KELP_UNIFORMS },
@@ -543,23 +496,24 @@ function create17KelpMaterials() {
       void main() {
         vec3 N = normalize(vNormal);
         vec3 V = normalize(cameraPosition - vWorldPos);
-        float NdotL = max(dot(N, uSunDir), 0.0);
-        vec3 col = vec3(0.52, 0.43, 0.10);
-        vec3 H = normalize(uSunDir + V);
-        float spec = pow(max(dot(N, H), 0.0), 42.0) * 0.55 * uSunIntensity;
-        vec3 sssDir = normalize(uSunDir + N * 0.35);
-        float backS = pow(clamp(dot(V, -sssDir), 0.0, 1.0), 2.2);
-        float rimS = pow(1.0 - max(dot(N, V), 0.0), 2.0);
-        vec3 floatSss = vec3(1.10, 0.82, 0.16) * col * (0.28 + 1.15 * backS + 0.45 * rimS) * uSunIntensity;
+        vec3 sunDir = getUnderSunDir();
+        vec3 sunCol = evalBeerSun(vWorldPos.y);
+        float NdotL = max(dot(N, sunDir), 0.0);
+        vec3 col = vec3(0.34, 0.27, 0.045);
+        vec3 H = normalize(sunDir + V);
+        float spec = pow(max(dot(N, H), 0.0), 46.0) * 0.58 * uSunIntensity;
+        vec3 sssDir = normalize(sunDir + N * 0.35);
+        float backS = pow(clamp(dot(V, -sssDir), 0.0, 1.0), 2.4);
+        float rimS = pow(1.0 - max(dot(N, V), 0.0), 2.2);
+        vec3 floatSss = sunCol * vec3(1.22, 0.80, 0.10) * col * (0.14 + 1.45 * backS + 0.48 * rimS) * uSunIntensity;
         BakedGISample gi = sampleBakedGI(vWorldPos, N);
-        float giSun = mix(0.44, 1.08, gi.sunTrans);
-        vec3 lit = col * ((0.20 + 0.86 * NdotL) * giSun * uSunIntensity + gi.indirect * 0.88) + floatSss * giSun + vec3(1.0, 0.95, 0.65) * spec * giSun;
+        float giSun = mix(0.30, 1.10, gi.sunTrans);
+        vec3 lit = col * (sunCol * (0.06 + 0.96 * NdotL) * giSun * uSunIntensity + gi.indirect * 0.48) + floatSss * giSun + sunCol * vec3(1.0, 0.95, 0.65) * spec * giSun;
         fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
       }
     `,
   });
 
-  // Tangled branching holdfast material
   const rootMat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     uniforms: { ...KELP_UNIFORMS },
@@ -582,13 +536,15 @@ function create17KelpMaterials() {
 
       void main() {
         vec3 N = normalize(vNormal);
-        float NdotL = max(dot(N, uSunDir), 0.0);
+        vec3 sunDir = getUnderSunDir();
+        vec3 sunCol = evalBeerSun(vWorldPos.y);
+        float NdotL = max(dot(N, sunDir), 0.0);
         float mottle = 0.82 + 0.30 * sgNoise2(vWorldPos.xz * 18.0 + vWorldPos.y * 12.0);
-        vec3 col = vec3(0.22, 0.18, 0.06) * mottle;
+        vec3 col = vec3(0.16, 0.13, 0.04) * mottle;
         BakedGISample gi = sampleBakedGI(vWorldPos, N);
-        float giSun = mix(0.32, 1.05, gi.sunTrans);
+        float giSun = mix(0.24, 1.05, gi.sunTrans);
         float caust = sampleOrganicCaustics(vWorldPos, uTime) * max(0.0, N.y * 0.5 + 0.5) * giSun;
-        vec3 lit = col * ((0.14 + 0.84 * NdotL) * giSun * gi.ao * uSunIntensity + gi.indirect * 0.95 + caust * 0.48 * uSunIntensity);
+        vec3 lit = col * (sunCol * (0.06 + 0.94 * NdotL) * giSun * gi.ao * uSunIntensity + gi.indirect * 0.60 + sunCol * caust * 0.48 * uSunIntensity);
         fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
       }
     `,
@@ -601,7 +557,6 @@ function buildKelpSet(stipesMeta, chains, nodes, near, rng) {
   const stipeCount = stipesMeta.length;
   const segments = stipeCount * (nodes - 1);
 
-  // 1. Catmull-Rom tubular stipe instanced geometry
   const rings = 2;
   const sides = 4;
   const tubePts = [];
@@ -628,21 +583,21 @@ function buildKelpSet(stipesMeta, chains, nodes, near, rng) {
   });
   tubeGeo.instanceCount = segments;
 
-  // 2. Parametric 3D ruffled blade sites along every node
   const sites = [];
   for (let i = 0; i < stipeCount; i++) {
     const meta = stipesMeta[i];
-    const perNode = near ? 2 : 2;
+    const perNode = 2;
     for (let k = 1; k < nodes; k++) {
       for (let j = 0; j < perNode; j++) {
         const tip = k / (nodes - 1);
-        const size = (meta.length < 7.5 ? (0.62 + 0.38 * (1.0 - tip)) : (0.88 + 0.24 * Math.sin(tip * Math.PI))) * meta.scale;
+        const crownTaper = tip > 0.76 ? (1.0 - ((tip - 0.76) / 0.24) * 0.58) : 1.0;
+        const size = (meta.length < 7.0 ? (0.62 + 0.38 * (1.0 - tip)) : (0.86 + 0.24 * Math.sin(tip * Math.PI))) * crownTaper * meta.scale;
         const turn = k * 2.3999632 + j * Math.PI + (rng() - 0.5) * 0.75;
         sites.push({
           stipe: i,
           node: k,
-          length: (0.82 + rng() * 0.58) * size,
-          width: (0.088 + rng() * 0.052) * size,
+          length: (0.80 + rng() * 0.54) * size,
+          width: (0.086 + rng() * 0.050) * size,
           phase: rng() * 100.0,
           cx: Math.cos(turn),
           cz: Math.sin(turn),
@@ -688,7 +643,6 @@ function buildKelpSet(stipesMeta, chains, nodes, near, rng) {
     streamAttr.array[i * 4 + 3] = sites[i].width;
   }
 
-  // 3. Glossy 3D pneumatocyst floats sharing the EXACT same aBase/aAxis/aOut buffers!
   let floatGeo = null;
   if (near) {
     const sph = new THREE.SphereGeometry(1, 4, 2);
@@ -729,8 +683,10 @@ function fillKelpSet(built) {
       e1[o] = p[q1]; e1[o + 1] = p[q1 + 1]; e1[o + 2] = p[q1 + 2];
       e2[o] = p[q2]; e2[o + 1] = p[q2 + 1]; e2[o + 2] = p[q2 + 2];
       e3[o] = p[q3]; e3[o + 1] = p[q3 + 1]; e3[o + 2] = p[q3 + 2];
-      e1[o + 3] = (0.030 - 0.012 * Math.min(1, k / 6)) * thick;
-      e2[o + 3] = (0.030 - 0.012 * Math.min(1, (k + 1) / 6)) * thick;
+      const tipFrac1 = k / last;
+      const tipFrac2 = (k + 1) / last;
+      e1[o + 3] = (0.030 - 0.012 * Math.min(1, k / 6)) * (1.0 - 0.45 * Math.pow(tipFrac1, 3.0)) * thick;
+      e2[o + 3] = (0.030 - 0.012 * Math.min(1, (k + 1) / 6)) * (1.0 - 0.45 * Math.pow(tipFrac2, 3.0)) * thick;
       o += 4;
     }
   }
@@ -764,27 +720,22 @@ export function createGiantKelpForest() {
   const group = new THREE.Group();
   const rng = createRng(774411);
 
-  // Corridor framing layout (near hero plants + deeper avenue & outer flanks)
   const stalks = [
-    // Foreground left framing plants (hero close)
     { x: -5.05, z:  9.0, scale: 1.12, tier: 0, phase: 0.4, stems: 2, heroClose: true },
     { x: -3.05, z:  7.8, scale: 1.18, tier: 0, phase: 1.6, stems: 3, heroClose: true },
     { x: -4.75, z:  3.6, scale: 1.08, tier: 0, phase: 2.8, stems: 2, heroClose: true },
     { x: -2.55, z:  1.7, scale: 1.14, tier: 0, phase: 4.1, stems: 2, heroClose: true },
 
-    // Foreground right framing plants (hero close)
     { x:  4.55, z:  8.8, scale: 1.16, tier: 0, phase: 1.1, stems: 2, heroClose: true },
     { x:  3.30, z:  5.2, scale: 1.15, tier: 0, phase: 2.3, stems: 3, heroClose: true },
     { x:  5.05, z:  1.4, scale: 1.06, tier: 0, phase: 3.5, stems: 2, heroClose: false },
     { x:  2.75, z: -0.6, scale: 1.10, tier: 0, phase: 5.0, stems: 2, heroClose: false },
 
-    // Midground avenue plants (near tier, 1 blade/node)
     { x: -3.2,  z: -4.6, scale: 1.06, tier: 0, phase: 2.2, stems: 2, heroClose: false },
     { x:  3.5,  z: -6.0, scale: 1.06, tier: 0, phase: 3.1, stems: 2, heroClose: false },
     { x: -3.6,  z: -10.8, scale: 1.00, tier: 0, phase: 5.2, stems: 2, heroClose: false },
     { x:  3.8,  z: -11.8, scale: 1.00, tier: 0, phase: 0.5, stems: 2, heroClose: false },
 
-    // Far & outer-flank plants (tier 1)
     { x: -6.8,  z:  3.8, scale: 1.05, tier: 1, phase: 0.7, stems: 1 },
     { x: -6.0,  z: -2.4, scale: 1.02, tier: 1, phase: 0.9, stems: 1 },
     { x: -7.2,  z: -7.5, scale: 1.00, tier: 1, phase: 3.7, stems: 1 },
@@ -797,7 +748,6 @@ export function createGiantKelpForest() {
     { x:  3.2,  z: -19.2, scale: 0.94, tier: 1, phase: 3.8, stems: 2 },
   ];
 
-  // Deeper hazy corridor depth
   for (let i = 0; i < 12; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const z = -22.0 - rng() * 22.0;
@@ -812,10 +762,8 @@ export function createGiantKelpForest() {
     });
   }
 
-  // Annotate seabed Y on each plant
   for (const pl of stalks) pl.y = getSeabedY(pl.x, pl.z);
 
-  // Build near & far stipe chain specs (with canopy-draping tall stems + shorter young stems + side branches!)
   const nearSpecs = [], nearMeta = [];
   const farSpecs = [], farMeta = [];
 
@@ -830,37 +778,37 @@ export function createGiantKelpForest() {
       const rx = pl.x + Math.cos(a) * rad;
       const rz = pl.z + Math.sin(a) * rad;
       const ry = getSeabedY(rx, rz) + 0.06;
-      // Majority grow all the way to the surface and drape into a floating canopy; some are younger mid-water stems
-      const grown = (s === 0) || (rng() < 0.72);
+      const waterDepth = Math.max(4.0, SURFACE_Y - ry);
+      const grown = (s === 0) || (rng() < 0.65);
       const length = grown
-        ? (SURFACE_Y - ry) * (1.12 + rng() * 0.28)
-        : (SURFACE_Y - ry) * (0.52 + rng() * 0.34);
+        ? waterDepth * (0.68 + rng() * 0.16)
+        : waterDepth * (0.44 + rng() * 0.24);
       meta.push({ scale: pl.scale, length, thick: 1.0, heroClose: !!pl.heroClose });
       specs.push({
         root: new THREE.Vector3(rx, ry, rz),
         length,
-        lift: 0.72 + rng() * 0.28,
-        lean: new THREE.Vector3(0.10 + (rng() - 0.5) * 0.32, 1.70, -0.05 + (rng() - 0.5) * 0.32),
+        lift: 0.72 + rng() * 0.26,
+        lean: new THREE.Vector3(0.08 + (rng() - 0.5) * 0.28, 1.80, -0.04 + (rng() - 0.5) * 0.28),
       });
     }
   }
 
-  // Add side branches sprouting off near hero stipes partway up (signature 17-kelp detail!)
   const mainNearCount = nearSpecs.length;
   for (let i = 0; i < mainNearCount; i++) {
     if (!nearMeta[i].heroClose || rng() > 0.45) continue;
     const from = nearSpecs[i];
     const node = 4 + Math.floor(rng() * 5);
-    const up = Math.min(1, (node / (NEAR_NODES - 1)) * (from.length / (SURFACE_Y - from.root.y)));
-    const root = from.root.clone().setY(from.root.y + up * (SURFACE_Y - from.root.y) * 0.8);
-    const length = Math.min(SURFACE_Y - root.y - 0.6, 1.8 + rng() * 2.2);
+    const up = Math.min(0.85, (node / (NEAR_NODES - 1)) * (from.length / Math.max(4.0, SURFACE_Y - from.root.y)));
+    const root = from.root.clone().setY(from.root.y + up * (SURFACE_Y - from.root.y) * 0.85);
+    const maxBranch = Math.max(0.0, (SURFACE_Y - 1.8) - root.y);
+    const length = Math.min(maxBranch, 1.6 + rng() * 2.0);
     if (length < 1.2) continue;
     nearMeta.push({ scale: nearMeta[i].scale * 0.82, length, thick: 0.65, heroClose: false });
     nearSpecs.push({
       root,
       length,
       lift: 0.58 + rng() * 0.24,
-      lean: new THREE.Vector3((rng() - 0.5) * 0.40, 1.45, (rng() - 0.5) * 0.40),
+      lean: new THREE.Vector3((rng() - 0.5) * 0.36, 1.55, (rng() - 0.5) * 0.36),
       parent: i * NEAR_NODES + node,
     });
   }
@@ -891,7 +839,6 @@ export function createGiantKelpForest() {
   addMesh(farBuilt.tubeGeo,   stipeMat);
   addMesh(farBuilt.leafGeo,   bladeMat);
 
-  // Branching 3D haptera holdfast mounds gripping the seabed under near hero plants
   const holdfastGeo = buildHoldfastGeometry(stalks, rng);
   addMesh(holdfastGeo, rootMat, false);
 

@@ -17,7 +17,6 @@ import { bakeUnderwaterGI } from './bakedGI.js';
 import { createGpgpuWaveSpray } from './gpgpuSpray.js';
 import { GPGPUWater } from './gpgpuWater.js';
 
-// Art-directed underwater + above-water open ocean camera presets
 const CAMERA_PRESETS = {
   corridor: { label: 'Kelp Corridor',  pos: [0.0, 2.55, 13.6],   target: [0.0, 4.35, -18.0] },
   canopy:   { label: 'Sunlit Canopy',  pos: [-0.8, 3.80, 9.2],   target: [0.6, 10.6, -12.0] },
@@ -28,7 +27,6 @@ const CAMERA_PRESETS = {
   reverse:  { label: 'Looking Back',   pos: [0.4, 3.20, -14.0],  target: [0.0, 4.00, 10.0] },
 };
 
-// Cozy gentle underwater hydrophone ambient audio
 function createUnderwaterAudio() {
   let ctx = null, masterGain = null, initialized = false, enabled = false;
   function init() {
@@ -87,12 +85,11 @@ function initKelpForestScene() {
   const width = container.clientWidth || window.innerWidth || 1280;
   const height = container.clientHeight || window.innerHeight || 720;
 
-  // Shade Device Lab unified pipeline: >=20% headroom on Galaxy M02s (Adreno 506) & Intel UHD 600
   const isMobileDev = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
     || Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 520;
 
   const renderer = new THREE.WebGLRenderer({
-    antialias: false, // Respects Intel UHD 600 msaaIsSlow: true; 5-tap FXAA handles AA cleanly
+    antialias: false,
     powerPreference: 'high-performance',
     preserveDrawingBuffer: false,
   });
@@ -117,7 +114,7 @@ function initKelpForestScene() {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.set(...CAMERA_PRESETS.corridor.target);
   controls.enableDamping = true;
-  controls.enabled = false; // Matches Meadow-Lake-Threejs default Locked/Orbit toggle!
+  controls.enabled = false;
   controls.dampingFactor = 0.06;
   controls.minDistance = 4.0;
   controls.maxDistance = 68.0;
@@ -125,11 +122,9 @@ function initKelpForestScene() {
   controls.minPolarAngle = Math.PI * 0.06;
   controls.update();
 
-  // Real NOAA NDBC 46221 (Santa Monica Bay, CA) 2D FFT Ocean Solver (N=32 mobile / N=64 desktop for >=20% CPU/GPU headroom!)
   const fftOcean = new NoaaFFTOcean(isMobileDev ? 32 : 64, 92.0);
   fftOcean.update(0.0);
 
-  // Lightweight real planar underwater reflection target (160x90 mobile / 320x180 desktop HalfFloat)
   const reflW = isMobileDev ? 160 : 320;
   const reflH = isMobileDev ? 90 : 180;
   const reflectRT = new THREE.WebGLRenderTarget(reflW, reflH, {
@@ -145,17 +140,14 @@ function initKelpForestScene() {
   const _reflMat = new THREE.Matrix4();
   let reflDirty = true;
 
-  // Arctic-Sea-Threejs GPGPU 2D Wave Ripple & Wake Solver (idle-sleep governor: 0 GPU cost when calm!)
   const SIM_W = 56.0, SIM_H = 56.0, SIM_CX = 0.0, SIM_CZ = -4.0;
   const simBounds = new THREE.Vector4(SIM_CX, SIM_CZ, 1.0 / SIM_W, 1.0 / SIM_H);
   const gpgpuWater = new GPGPUWater(renderer, isMobileDev ? 192 : 256, SIM_W, SIM_H);
-  // Seed one subtle organic wake/ripple pulse at startup so surface wakes are immediately alive
   gpgpuWater.addCapsuleWake(0.42, 0.36, 0.58, 0.54, 0.45, -0.14);
   gpgpuWater.addDrop(0.50, 0.46, 0.72, -0.18);
   for (let s = 0; s < 4; s++) gpgpuWater.step();
   gpgpuWater.updateNormals();
 
-  // Build underwater + open-ocean surface modules
   const waterAndRays = createWaterSurfaceAndRays(fftOcean, reflectRT.texture, isMobileDev, gpgpuWater.getTexture(), simBounds);
   scene.add(waterAndRays.group);
 
@@ -174,7 +166,6 @@ function initKelpForestScene() {
   const marineLife = createMarineLife();
   scene.add(marineLife.group);
 
-  // Single-Pass Cozy Underwater + Above-Water Post-FX with Depth-Aware RL Raymarched Volumetric Godrays
   const rtW = Math.max(1, Math.round(width * curDpr));
   const rtH = Math.max(1, Math.round(height * curDpr));
   const sceneDepthTex = new THREE.DepthTexture(rtW, rtH, THREE.UnsignedIntType);
@@ -187,7 +178,6 @@ function initKelpForestScene() {
     depthTexture: sceneDepthTex,
   });
 
-  // Half-Resolution Real-Life Raymarched Volumetric Underwater Godrays (4x fillrate win on Adreno 506!)
   const rayW = Math.max(1, Math.round(rtW * 0.5));
   const rayH = Math.max(1, Math.round(rtH * 0.5));
   const godrayRT = new THREE.WebGLRenderTarget(rayW, rayH, {
@@ -229,12 +219,10 @@ function initKelpForestScene() {
       in vec2 vUv;
       out vec4 fragColor;
 
-      // Interleaved Gradient Noise (IGN) eliminates volumetric raymarching banding completely!
       float ign(vec2 p) {
         return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
       }
 
-      // Henyey-Greenstein marine plankton/aerosol forward-scattering phase function
       float hgPhase(float cosTheta, float g) {
         float g2 = g * g;
         return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(0.05, 1.0 + g2 - 2.0 * g * cosTheta), 1.5));
@@ -246,7 +234,6 @@ function initKelpForestScene() {
           return;
         }
 
-        // Reconstruct true world-space ray & hardware depth occlusion distance
         float rawD = texture(tDepth, vUv).r;
         vec4 ndc = vec4(vUv * 2.0 - 1.0, rawD * 2.0 - 1.0, 1.0);
         vec4 wpH = uInvViewProj * ndc;
@@ -255,8 +242,6 @@ function initKelpForestScene() {
         float sceneDist = (rawD >= 0.9999) ? 44.0 : length(toScene);
         vec3 rd = normalize(toScene);
 
-        // Continuous analytical ray intersection with water volume y <= uSurfaceY (ZERO camera-pos triggers!)
-        // When viewing from air, surfMesh writes depth at tWater, so tEnd <= tStart -> instant 0-step exit!
         float tStart = 0.35;
         float tEnd = min(sceneDist, 38.0);
         if (uCamPos.y > uSurfaceY) {
@@ -275,15 +260,10 @@ function initKelpForestScene() {
           return;
         }
 
-        // Refracted underwater sun direction (Snell's law air->water n=1.333)
-        vec3 sunDown = refract(-normalize(uSunDir), vec3(0.0, 1.0, 0.0), 1.0 / 1.333);
-        vec3 sunUp = normalize(-sunDown);
-
-        // Real-life anisotropic forward scattering in clear neritic water (stronger looking toward sun)
+        vec3 sunUp = getUnderSunDir();
         float cosTheta = dot(rd, sunUp);
-        float phase = mix(0.32, 1.0, clamp(hgPhase(cosTheta, 0.56) * 1.45, 0.0, 1.0));
+        float phase = mix(0.28, 1.0, clamp(hgPhase(cosTheta, 0.60) * 1.50, 0.0, 1.0));
 
-        // Fixed world-space stride eliminates silhouette step-phase jumping & kelp-edge banding!
         const int STEPS = ${isMobileDev ? 14 : 20};
         const float MAX_MARCH = 32.0;
         float stepLen = MAX_MARCH / float(STEPS);
@@ -299,33 +279,30 @@ function initKelpForestScene() {
           float depthBelow = uSurfaceY - p.y;
           if (depthBelow <= 0.15 || p.y < 0.05) continue;
 
-          // Project sample upward along Snell-refracted sun ray to live NOAA 46060 FFT ocean surface
           float tUp = depthBelow / max(0.30, sunUp.y);
           vec2 surfXZ = p.xz + sunUp.xz * tUp;
 
-          // 1. Nyquist-bandlimited RL wave-lens sun shafts (zero high-frequency step aliasing or vertical streaks!)
+          // High-contrast sculpted cathedral sun shafts with crystal-clear deep water between beams!
           vec3 w = sampleNoaaFftOcean(surfXZ, 0.35);
-          float s1 = sgNoise2(surfXZ * 0.26 + vec2(uTime * 0.08, -uTime * 0.05));
-          float s2 = sgNoise2(surfXZ * 0.52 - vec2(uTime * 0.06, uTime * 0.07));
-          float waveLens = smoothstep(0.36, 0.84, s1 * 0.62 + s2 * 0.38 + w.x * 0.42);
-          float shaftDensity = pow(waveLens, 2.05);
+          float s1 = sgNoise2(surfXZ * 0.32 + vec2(uTime * 0.08, -uTime * 0.05));
+          float s2 = sgNoise2(surfXZ * 0.64 - vec2(uTime * 0.06, uTime * 0.07));
+          float waveLens = smoothstep(0.54, 0.90, s1 * 0.58 + s2 * 0.42 + w.x * 0.48);
+          float shaftDensity = pow(waveLens, 3.20);
 
-          // 2. Real 3D Baked GI Kelp Canopy shadow lanes (carves natural dark shadow gaps between bright shafts!)
           vec3 giUvw = clamp((p - vec3(-24.0, 0.0, -44.0)) / vec3(48.0, 12.2, 58.0), vec3(0.01), vec3(0.99));
           float canopyTrans = textureLod(tGiBot, giUvw, 0.0).a;
-          float shadowCarve = pow(smoothstep(0.20, 0.94, canopyTrans), 1.30);
+          float shadowCarve = pow(smoothstep(0.26, 0.94, canopyTrans), 1.45);
 
-          // 3. Exact Beer-Lambert spectral absorption: warm sunlit white-aqua near surface -> Caribbean turquoise deeper
-          vec3 beamSpectrum = exp(-uSigma * depthBelow * 0.82);
-          float surfSoft = smoothstep(0.15, 1.45, depthBelow);
-          float viewExt = exp(-t * 0.046) * smoothstep(0.8, 3.0, t);
+          vec3 beamSpectrum = exp(-uSigma * depthBelow * 0.95);
+          float surfSoft = smoothstep(0.25, 1.80, depthBelow);
+          float viewExt = exp(-t * 0.058) * smoothstep(2.0, 5.8, t);
 
           accum += beamSpectrum * (shaftDensity * shadowCarve * surfSoft * viewExt * segDt);
         }
 
-        // Physical radiance scaling with clean cathedral shaft contrast & soft highlight roll-off
-        vec3 rayCol = accum * phase * vec3(0.62, 0.98, 1.00) * 0.21 * uRayStrength * uSunIntensity;
-        rayCol = rayCol / (vec3(1.0) + rayCol * 0.42);
+        // Physical aqua-emerald volumetric scattering (zero desaturated milky-grey veil!)
+        vec3 rayCol = accum * phase * vec3(0.32, 0.88, 0.92) * 0.16 * uRayStrength * uSunIntensity;
+        rayCol = rayCol / (vec3(1.0) + rayCol * 0.45);
         fragColor = vec4(rayCol, 1.0);
       }
     `,
@@ -370,7 +347,6 @@ function initKelpForestScene() {
       void main() {
         vec3 col = texture(tDiffuse, vUv).rgb;
 
-        // 1. 5-tap luma FXAA
         vec2 d = uTexelSize * 0.75;
         vec3 nw = texture(tDiffuse, vUv + vec2(-d.x, -d.y)).rgb;
         vec3 ne = texture(tDiffuse, vUv + vec2( d.x, -d.y)).rgb;
@@ -388,8 +364,6 @@ function initKelpForestScene() {
           col = (luma(b) < lMin || luma(b) > lMax) ? a : b;
         }
 
-        // 1b. Depth-Aware Bilateral Upsample of half-res RL Volumetric Godrays
-        //     Instant early-out in Ocean Air (where godrays == 0) saves 17 texture fetches/px on Adreno 506!
         vec3 gCenter = texture(tGodrays, vUv).rgb;
         if (dot(gCenter, vec3(1.0)) > 0.002) {
           float dCenter = texture(tDepth, vUv).r;
@@ -423,23 +397,20 @@ function initKelpForestScene() {
           col += raySum / max(wSum, 1e-4);
         }
 
-        // 2. Soft sunlit Snell's window & ocean sun-glitter bloom
         vec2 bOff = uTexelSize * 6.5;
         vec3 bSum = vec3(0.0);
-        bSum += max(texture(tDiffuse, vUv + vec2( bOff.x,  bOff.y)).rgb - 0.84, 0.0);
-        bSum += max(texture(tDiffuse, vUv + vec2(-bOff.x,  bOff.y)).rgb - 0.84, 0.0);
-        bSum += max(texture(tDiffuse, vUv + vec2( bOff.x, -bOff.y)).rgb - 0.84, 0.0);
-        bSum += max(texture(tDiffuse, vUv + vec2(-bOff.x, -bOff.y)).rgb - 0.84, 0.0);
+        bSum += max(texture(tDiffuse, vUv + vec2( bOff.x,  bOff.y)).rgb - 0.86, 0.0);
+        bSum += max(texture(tDiffuse, vUv + vec2(-bOff.x,  bOff.y)).rgb - 0.86, 0.0);
+        bSum += max(texture(tDiffuse, vUv + vec2( bOff.x, -bOff.y)).rgb - 0.86, 0.0);
+        bSum += max(texture(tDiffuse, vUv + vec2(-bOff.x, -bOff.y)).rgb - 0.86, 0.0);
         col += bSum * 0.25 * uBloomWeight;
 
-        // 3. Filmic contrast grade
         col *= uExposure;
         col = acesFilm(col);
-        col = pow(max(col, vec3(0.0)), vec3(1.05));
 
         vec2 q = vUv - 0.5;
-        float vig = 1.0 - dot(q, q) * 0.26;
-        col *= clamp(vig, 0.82, 1.0);
+        float vig = 1.0 - dot(q, q) * 0.24;
+        col *= clamp(vig, 0.84, 1.0);
 
         col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
         fragColor = vec4(col, 1.0);
@@ -450,7 +421,6 @@ function initKelpForestScene() {
   postQuad.frustumCulled = false;
   postScene.add(postQuad);
 
-  // Smooth camera preset transition
   let camAnim = null;
   function setCameraPreset(key, instant = false) {
     const p = CAMERA_PRESETS[key];
@@ -473,9 +443,6 @@ function initKelpForestScene() {
     };
   }
 
-  // =========================================================================
-  // EXACT MEADOW-LAKE-THREEJS STUDIO UI (Top Pill + Bottom Scrub Dock + Panel)
-  // =========================================================================
   let panelOpen = false;
   let orbitLocked = true;
   let soundOn = false;
@@ -532,7 +499,7 @@ function initKelpForestScene() {
       <div class="slider-label"><span>Exposure</span><span id="val-exp">${DEFAULT_EXPOSURE.toFixed(2)}</span></div>
       <input id="inp-exp" type="range" min="0.75" max="1.55" step="0.02" value="${DEFAULT_EXPOSURE.toFixed(2)}" />
     </div>
-    <div class="badge-row"><span>Three.js 0.187.0 WebGL2</span><span>NOAA 46060 FFT Sea</span></div>
+    <div class="badge-row"><span>Three.js 0.187.0 WebGL2</span><span>NOAA 46221 FFT Sea</span></div>
   `;
   container.appendChild(panel);
 
@@ -615,7 +582,6 @@ function initKelpForestScene() {
   }
   window.addEventListener('resize', onResize);
 
-  // Interactive Arctic-Sea-Threejs Ripple (tap) & Directional Chevron Wake (drag) on ocean surface
   const _raycaster = new THREE.Raycaster();
   const _ndcPtr = new THREE.Vector2();
   const _oceanPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -SURFACE_Y);
@@ -691,7 +657,6 @@ function initKelpForestScene() {
     elapsed += dt;
     KELP_UNIFORMS.uTime.value = elapsed;
 
-    // Step real NOAA 46221 2D FFT Ocean solver (30Hz cadence on mobile N=32 -> 8x lower CPU on Snapdragon 450!)
     if (!isMobileDev || (frameCount % 2 === 0)) fftOcean.update(elapsed);
     gpgpuSpray.update(dt, elapsed);
     if (gpgpuWater.advance(dt)) waterAndRays.surfMat.uniforms.uWaterSim.value = gpgpuWater.getTexture();
@@ -706,8 +671,6 @@ function initKelpForestScene() {
     }
     controls.update();
 
-    // Unified single-pass air + water rendering: ZERO visibility toggles or camera-height triggers!
-    // Update planar underwater TIR reflection whenever back-faces of waves can be seen (2-frame cadence)
     if (reflDirty || (frameCount % (isMobileDev ? 4 : 2) === 0)) {
       reflDirty = false;
       camera.updateMatrixWorld();
@@ -738,7 +701,6 @@ function initKelpForestScene() {
     const mainDraws = renderer.info.render.calls;
     const mainTris = renderer.info.render.triangles;
 
-    // Half-res RL Raymarched Volumetric Godrays (reads live scene depth buffer + FFT ocean + 3D Baked GI)
     _invViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
     godrayMat.uniforms.uInvViewProj.value.copy(_invViewProj);
     godrayMat.uniforms.uCamPos.value.copy(camera.position);
