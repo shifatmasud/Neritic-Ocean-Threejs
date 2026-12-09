@@ -164,11 +164,16 @@ class KelpChains {
 
         const along = k / N;
         const drag = this.dragRoot + (this.dragTip - this.dragRoot) * along;
-        const lift = spec.lift * (0.9 + along * 1.2);
+        // Smoothly taper buoyancy near surface and add gentle canopy drift so stipes drape gracefully without kinking!
+        const surfProx = Math.max(0.0, Math.min(1.0, (this.ceiling - y) / 2.2));
+        const lift = spec.lift * (0.9 + along * 1.2) * (surfProx * surfProx * (3.0 - 2.0 * surfProx));
+        const canopyDrift = 1.0 - surfProx;
+        const wx = water[0] + canopyDrift * 0.34;
+        const wz = water[2] - canopyDrift * 0.16;
         q[o] = x; q[o + 1] = y; q[o + 2] = z;
-        p[o]     = x + vx * dt + (water[0] - vx) * drag * dt * dt;
+        p[o]     = x + vx * dt + (wx - vx) * drag * dt * dt;
         p[o + 1] = y + vy * dt + ((water[1] - vy) * drag + lift) * dt * dt;
-        p[o + 2] = z + vz * dt + (water[2] - vz) * drag * dt * dt;
+        p[o + 2] = z + vz * dt + (wz - vz) * drag * dt * dt;
       }
 
       const segLen = this.segment[i];
@@ -188,8 +193,20 @@ class KelpChains {
         p[o] = nx; p[o + 1] = ny; p[o + 2] = nz;
 
         if (p[o + 1] > this.ceiling) {
-          q[o + 1] += this.ceiling - p[o + 1];
           p[o + 1] = this.ceiling;
+          const dyC = p[o + 1] - p[a + 1];
+          const hRem = Math.sqrt(Math.max(0.0, segLen * segLen - dyC * dyC));
+          const hdx = p[o] - p[a];
+          const hdz = p[o + 2] - p[a + 2];
+          const hCur = Math.hypot(hdx, hdz);
+          if (hCur > 1e-4) {
+            p[o]     = p[a]     + (hdx / hCur) * hRem;
+            p[o + 2] = p[a + 2] + (hdz / hCur) * hRem;
+          } else {
+            p[o]     = p[a]     + 0.88 * hRem;
+            p[o + 2] = p[a + 2] - 0.47 * hRem;
+          }
+          q[o] = p[o]; q[o + 1] = p[o + 1]; q[o + 2] = p[o + 2];
         }
         const ground = this.ground(p[o], p[o + 2]) + 0.04;
         if (p[o + 1] < ground) {
@@ -330,8 +347,10 @@ function create17KelpMaterials() {
         vec3 baseCol = mix(vec3(0.18, 0.15, 0.04), vec3(0.46, 0.38, 0.10), smoothstep(0.0, 0.9, hFrac));
         float into = pow(max(dot(-V, uSunDir), 0.0), 2.5);
         vec3 through = baseCol * 0.35 * vec3(1.15, 1.0, 0.55) * (into * 0.85 + 0.08) * uSunIntensity;
-        float caust = sampleOrganicCaustics(vWorldPos, uTime) * max(0.0, N.y * 0.5 + 0.5);
-        vec3 lit = baseCol * (0.28 + 0.82 * NdotL + caust * 0.55) * uSunIntensity + through;
+        BakedGISample gi = sampleBakedGI(vWorldPos, N);
+        float giSun = mix(0.38, 1.08, gi.sunTrans);
+        float caust = sampleOrganicCaustics(vWorldPos, uTime) * max(0.0, N.y * 0.5 + 0.5) * giSun;
+        vec3 lit = baseCol * ((0.16 + 0.86 * NdotL) * giSun * uSunIntensity + gi.indirect * 0.92 + caust * 0.55 * uSunIntensity) + through * giSun;
         fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
       }
     `,
@@ -460,8 +479,10 @@ function create17KelpMaterials() {
 
         float NdotL = max(dot(N, uSunDir), 0.0);
         float wrapL = max(0.0, (dot(N, uSunDir) + 0.28) / 1.28);
-        vec3 sunDirect = vec3(1.22, 1.04, 0.64) * (0.34 + 0.86 * wrapL) * (0.52 + 0.58 * heightGlow) * uSunIntensity;
-        vec3 ambient = mix(vec3(0.04, 0.10, 0.10), vec3(0.16, 0.34, 0.30), N.y * 0.5 + 0.5) * 0.38;
+        BakedGISample gi = sampleBakedGI(vWorldPos, N);
+        float giSun = mix(0.42, 1.10, gi.sunTrans);
+        vec3 sunDirect = vec3(1.22, 1.04, 0.64) * (0.24 + 0.88 * wrapL) * (0.52 + 0.58 * heightGlow) * giSun * uSunIntensity;
+        vec3 ambient = gi.indirect * 0.96 + gi.floorBounce * smoothstep(0.30, -0.55, N.y) * 0.32;
 
         // Physically-inspired botanical Subsurface Scattering (SSS):
         // Thicker olive-amber midrib & stalk vs glowing honey-gold translucent ruffled edges & tips!
@@ -530,7 +551,9 @@ function create17KelpMaterials() {
         float backS = pow(clamp(dot(V, -sssDir), 0.0, 1.0), 2.2);
         float rimS = pow(1.0 - max(dot(N, V), 0.0), 2.0);
         vec3 floatSss = vec3(1.10, 0.82, 0.16) * col * (0.28 + 1.15 * backS + 0.45 * rimS) * uSunIntensity;
-        vec3 lit = col * (0.34 + 0.84 * NdotL) * uSunIntensity + floatSss + vec3(1.0, 0.95, 0.65) * spec;
+        BakedGISample gi = sampleBakedGI(vWorldPos, N);
+        float giSun = mix(0.44, 1.08, gi.sunTrans);
+        vec3 lit = col * ((0.20 + 0.86 * NdotL) * giSun * uSunIntensity + gi.indirect * 0.88) + floatSss * giSun + vec3(1.0, 0.95, 0.65) * spec * giSun;
         fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
       }
     `,
@@ -562,8 +585,10 @@ function create17KelpMaterials() {
         float NdotL = max(dot(N, uSunDir), 0.0);
         float mottle = 0.82 + 0.30 * sgNoise2(vWorldPos.xz * 18.0 + vWorldPos.y * 12.0);
         vec3 col = vec3(0.22, 0.18, 0.06) * mottle;
-        float caust = sampleOrganicCaustics(vWorldPos, uTime) * max(0.0, N.y * 0.5 + 0.5);
-        vec3 lit = col * (0.28 + 0.80 * NdotL + caust * 0.48) * uSunIntensity;
+        BakedGISample gi = sampleBakedGI(vWorldPos, N);
+        float giSun = mix(0.32, 1.05, gi.sunTrans);
+        float caust = sampleOrganicCaustics(vWorldPos, uTime) * max(0.0, N.y * 0.5 + 0.5) * giSun;
+        vec3 lit = col * ((0.14 + 0.84 * NdotL) * giSun * gi.ao * uSunIntensity + gi.indirect * 0.95 + caust * 0.48 * uSunIntensity);
         fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
       }
     `,

@@ -491,9 +491,10 @@ function createMeadowLakeUnderwaterGrassMaterial(opts = {}) {
         float canopyShadow = 1.0 - bankMask * 0.70;
         float dapple = 0.65 + 0.35 * sin(vFolWorldPos.x * 0.92 + uTime * 0.25) * cos(vFolWorldPos.z * 0.68 - uTime * 0.20);
 
+        BakedGISample gi = sampleBakedGI(vFolWorldPos, fN);
         float NdotL = max(dot(fN, uSunDir), 0.0);
-        vec3 sunDirect = vec3(1.10, 1.00, 0.78) * (0.28 + 0.84 * NdotL) * canopyShadow * dapple * uSunIntensity;
-        vec3 hemiAmbient = mix(vec3(0.05, 0.13, 0.14), vec3(0.16, 0.40, 0.40), fN.y * 0.5 + 0.5) * 0.38;
+        vec3 sunDirect = vec3(1.12, 1.01, 0.78) * (0.20 + 0.88 * NdotL) * mix(canopyShadow, gi.sunTrans, 0.55) * dapple * gi.ao * uSunIntensity;
+        vec3 hemiAmbient = gi.indirect * 0.86;
 
         // Organic moving sunlight caustics on blades & roots
         float caust = sampleOrganicCaustics(vFolWorldPos, uTime);
@@ -686,9 +687,11 @@ function createTexturedSeaweedMaterial(texture, sssColor, swayAmp, freq, specStr
         vec3 H = normalize(uSunDir + V);
         float spec = pow(max(dot(N, H), 0.0), 28.0) * uSpecStr;
 
-        vec3 sunDirect = vec3(1.10, 0.98, 0.76) * wrapL * uSunIntensity;
-        vec3 ambient = mix(vec3(0.03, 0.09, 0.10), vec3(0.14, 0.32, 0.32), shadeN.y * 0.5 + 0.5) * 0.38;
-        vec3 sss = uSssColor * (0.20 + 0.48 * backLight + 0.34 * rim) * smoothstep(0.20, 0.95, vUv.y) * uSunIntensity;
+        BakedGISample gi = sampleBakedGI(vWorldPos, shadeN);
+        float giSun = mix(0.36, 1.08, gi.sunTrans);
+        vec3 sunDirect = vec3(1.12, 0.99, 0.76) * wrapL * giSun * gi.ao * uSunIntensity;
+        vec3 ambient = gi.indirect * 0.96 + gi.floorBounce * smoothstep(0.25, -0.5, shadeN.y) * 0.35;
+        vec3 sss = uSssColor * (0.20 + 0.48 * backLight + 0.34 * rim) * smoothstep(0.20, 0.95, vUv.y) * giSun * uSunIntensity;
 
         vec3 lit = albedo * (sunDirect + ambient) + sss + vec3(0.86, 0.94, 0.90) * spec;
         fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);

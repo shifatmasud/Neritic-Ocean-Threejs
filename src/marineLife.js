@@ -149,8 +149,11 @@ export function createMarineLife() {
         // Shimmering silvery metallic flash as the school banks together through turns!
         float spec = pow(max(dot(N, H), 0.0), 22.0) * 1.45;
 
-        vec3 lit = albedo * (0.44 + 0.62 * NdotL) * uSunIntensity
-                 + vec3(0.92, 1.00, 1.00) * spec * uSunIntensity;
+        BakedGISample gi = sampleBakedGI(vWorldPos, N);
+        float giSun = mix(0.40, 1.12, gi.sunTrans);
+        vec3 bellyBounce = gi.floorBounce * smoothstep(0.25, -0.55, N.y) * 0.55;
+        vec3 lit = albedo * ((0.22 + 0.68 * NdotL) * giSun * uSunIntensity + gi.indirect * 0.88 + bellyBounce)
+                 + vec3(0.92, 1.00, 1.00) * spec * giSun * uSunIntensity;
 
         vec3 fogged = applyUnderwaterFog(lit, vWorldPos, cameraPosition);
         fragColor = vec4(mix(lit, fogged, 0.84), 1.0);
@@ -289,6 +292,7 @@ export function createMarineLife() {
   }
   bubbleGeo.setAttribute('aBubData', new THREE.InstancedBufferAttribute(bubbleData, 4));
   bubbleInst.instanceMatrix.needsUpdate = true;
+  bubbleInst.renderOrder = 6;
   bubbleInst.frustumCulled = false;
   bubbleInst.matrixAutoUpdate = false;
   bubbleInst.updateMatrix();
@@ -348,15 +352,11 @@ export function createMarineLife() {
     `,
   });
   const motes = new THREE.Points(moteGeo, moteMat);
+  motes.renderOrder = 6;
   motes.frustumCulled = false;
   motes.matrixAutoUpdate = false;
   motes.updateMatrix();
   group.add(motes);
 
-  function setAboveWater(above) {
-    bubbleInst.visible = !above;
-    motes.visible = !above;
-  }
-
-  return { group, setAboveWater };
+  return { group };
 }
