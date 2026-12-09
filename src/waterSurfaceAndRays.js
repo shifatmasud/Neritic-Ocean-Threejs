@@ -42,7 +42,7 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
       out vec4 fragColor;
       void main() {
         vec3 dir = normalize(vWorldDir);
-        float airMask = smoothstep(uSurfaceY - 0.05, uSurfaceY + 0.75, vWorldY);
+        float airMask = smoothstep(uSurfaceY + 0.10, uSurfaceY + 1.40, vWorldY);
         vec3 waterCol = (airMask < 0.995) ? getWaterVolumeColor(dir) : vec3(0.0);
         vec3 skyCol   = (airMask > 0.005) ? evalCoastalDaySky(vec3(dir.x, max(0.0, dir.y), dir.z), true) : vec3(0.0);
         fragColor = vec4(mix(waterCol, skyCol, airMask), 1.0);
@@ -215,10 +215,11 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
                      + k3 * (cos(ph3) * 0.011) + k4 * (cos(ph4) * 0.009);
             capGrad *= capFade;
             if (fineFade > 0.015) {
-              // Crisp surface-tension capillary wavelets (wavelengths ~0.35m - 0.60m)
+              // Crisp surface-tension capillary wavelets (wavelengths ~0.28m - 0.58m, zero normal maps)
               vec2 k5 = vec2( 7.20,  6.40); float ph5 = dot(k5, p) + swellWarp * 1.4 - uTime * 10.2;
               vec2 k6 = vec2(-8.80,  5.90); float ph6 = dot(k6, p) - swellWarp * 1.2 - uTime * 10.8;
-              capGrad += (k5 * (cos(ph5) * 0.0068) + k6 * (cos(ph6) * 0.0054)) * fineFade;
+              vec2 k7 = vec2( 4.10,-10.60); float ph7 = dot(k7, p) + swellWarp * 1.1 - uTime * 11.4;
+              capGrad += (k5 * (cos(ph5) * 0.0074) + k6 * (cos(ph6) * 0.0060) + k7 * (cos(ph7) * 0.0034)) * fineFade;
             }
           }
           // Decouple macro NOAA FFT swell normal (for deep volume & backlit SSS) from capillary surface normal (for Fresnel & GGX glitter)!
@@ -264,39 +265,39 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
           float slopeShade = 0.52 + 0.48 * max(dot(macroN, uSunDir), 0.0);
           vec3 downwellIrrad = vec3(0.80, 1.18, 1.18) * slopeShade * sunVis * uSunIntensity;
           vec3 depthAtten = exp(-sigmaA * (troughDepth * 0.84 + deepOpenBias * 0.10));
-          float troughContrast = mix(0.66, 1.14, smoothstep(-0.42, 0.38, waveElev));
-          vec3 waterBody = singleScatterAlbedo * volDepthFactor * downwellIrrad * depthAtten * troughContrast * 0.33;
+          float troughContrast = mix(0.56, 1.18, smoothstep(-0.42, 0.38, waveElev));
+          vec3 waterBody = singleScatterAlbedo * volDepthFactor * downwellIrrad * depthAtten * troughContrast * 0.34;
 
           // Subtle sunlit carbonate sand bounce transmitted through clear shallow corridor water
-          vec3 sandBounce = vec3(0.42, 0.48, 0.42) * exp(-sigmaT * optPath * 0.52) * (1.0 - smoothstep(14.0, 62.0, dist)) * sunVis * uSunIntensity;
-          waterBody += sandBounce * 0.22;
+          vec3 sandBounce = vec3(0.42, 0.50, 0.44) * exp(-sigmaT * optPath * 0.52) * (1.0 - smoothstep(14.0, 62.0, dist)) * sunVis * uSunIntensity;
+          waterBody += sandBounce * 0.24;
 
           // RADIANT BACKLIT WAVE-FACE SUBSURFACE SCATTERING (SSS) — PURELY MACRO-SWELL DRIVEN!
-          // Eliminates 100% of foreground capillary crosshatch; glow hugs only genuine rolling ocean swell crests!
-          float waveCrest = smoothstep(-0.02, 0.42, waveElev);
-          float upperLip  = smoothstep(0.14, 0.50, waveElev);
-          float faceSteep = smoothstep(0.04, 0.30, length(macroN.xz));
-          float thinWall  = clamp(waveCrest * (0.45 + 0.85 * faceSteep), 0.0, 1.0);
-          vec3 internalSun = normalize(vec3(uSunDir.x, uSunDir.y * 0.34, uSunDir.z) + macroN * 0.52);
+          // Luminous emerald-aqua translucency hugging thin upper crests against deep sapphire-teal troughs
+          float waveCrest = smoothstep(-0.04, 0.38, waveElev);
+          float upperLip  = smoothstep(0.11, 0.46, waveElev);
+          float faceSteep = smoothstep(0.035, 0.28, length(macroN.xz));
+          float thinWall  = clamp(waveCrest * (0.48 + 0.88 * faceSteep), 0.0, 1.0);
+          vec3 internalSun = normalize(vec3(uSunDir.x, uSunDir.y * 0.34, uSunDir.z) + macroN * 0.54);
           float cosBack = clamp(dot(V, -internalSun), 0.0, 1.0);
-          float hgBack = pow(cosBack, 1.70) * 1.55 + pow(cosBack, 4.4) * 1.65;
-          float grazingWall = pow(1.0 - macroNdotV, 1.25) * faceSteep * (0.48 + 0.52 * clamp(dot(macroN, uSunDir) * 0.5 + 0.5, 0.0, 1.0));
-          vec3 sssTurquoise = exp(-sigmaA * 1.15) * vec3(0.02, 0.74, 0.66);
-          vec3 sssAquaCore  = exp(-sigmaA * 0.52) * vec3(0.09, 1.18, 1.00);
-          float sssEnergy = (thinWall * (hgBack * 0.90 + grazingWall * 0.60) + upperLip * hgBack * 0.46) * distFade * sunVis * uSunIntensity;
-          vec3 waveSSS = mix(sssTurquoise, sssAquaCore, clamp(pow(waveCrest, 1.35) + upperLip * 0.35, 0.0, 1.0)) * sssEnergy * 0.82;
+          float hgBack = pow(cosBack, 1.65) * 1.65 + pow(cosBack, 4.2) * 1.95;
+          float grazingWall = pow(1.0 - macroNdotV, 1.22) * faceSteep * (0.48 + 0.52 * clamp(dot(macroN, uSunDir) * 0.5 + 0.5, 0.0, 1.0));
+          vec3 sssTurquoise = exp(-sigmaA * 1.10) * vec3(0.015, 0.82, 0.72);
+          vec3 sssAquaCore  = exp(-sigmaA * 0.46) * vec3(0.08, 1.38, 1.14);
+          float sssEnergy = (thinWall * (hgBack * 0.96 + grazingWall * 0.64) + upperLip * hgBack * 0.54) * distFade * sunVis * uSunIntensity;
+          vec3 waveSSS = mix(sssTurquoise, sssAquaCore, clamp(pow(waveCrest, 1.30) + upperLip * 0.38, 0.0, 1.0)) * sssEnergy * 0.92;
           waterBody += waveSSS;
 
           // Clean GGX microfacet sun glitter (distance-adaptive roughness -> crisp sparkling liquid facets!)
           vec3 H = normalize(uSunDir + V);
           float NdotH = max(dot(N, H), 0.0);
-          float rough = mix(0.018, 0.092, smoothstep(8.0, 165.0, dist));
+          float rough = mix(0.016, 0.088, smoothstep(8.0, 165.0, dist));
           float a2 = rough * rough;
           float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
           float ggxNdf = a2 / max(3.14159265 * denom * denom, 1e-4);
-          float specGlint = min(ggxNdf * 0.036, 9.5) * (0.32 + 0.68 * F);
-          float specHalo  = pow(NdotH, 52.0) * 0.14 * F;
-          vec3 sunGleam = vec3(1.28, 1.18, 1.00) * (specGlint + specHalo) * sunVis * uSunIntensity;
+          float specGlint = min(ggxNdf * 0.044, 11.5) * (0.34 + 0.66 * F);
+          float specHalo  = pow(NdotH, 48.0) * 0.16 * F;
+          vec3 sunGleam = vec3(1.30, 1.20, 1.02) * (specGlint + specHalo) * sunVis * uSunIntensity;
 
           vec3 surfCol = mix(waterBody, skyRefl, clamp(F, 0.02, 0.985)) + sunGleam;
 
@@ -349,13 +350,13 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
             surfCol = surfCol * (1.0 - volAlpha) + volFoamCol;
           }
 
-          float horizFog = 1.0 - exp(-max(0.0, dist - 90.0) * 0.0078);
-          vec3 horizSky = evalSkyGradient(normalize(vec3(rayDir.x, max(0.004, rayDir.y + 0.010), rayDir.z)), false);
-          surfCol = mix(surfCol, horizSky, clamp(horizFog, 0.0, 0.99));
+          float horizFog = max(1.0 - exp(-max(0.0, dist - 82.0) * 0.0085), smoothstep(200.0, 320.0, dist));
+          vec3 horizSky = evalSkyGradient(normalize(vec3(rayDir.x, max(0.002, rayDir.y + 0.005), rayDir.z)), false);
+          surfCol = mix(surfCol, horizSky, clamp(horizFog, 0.0, 1.0));
 
           // Physical transparency: crystal-clear look into sunlit corridor below at steep view angles, opaque at grazing Fresnel & distance
-          float bedVis = exp(-sigmaT.g * waterColDepth * 0.36) * (1.0 - F);
-          float alpha = clamp(mix(1.0 - bedVis * 0.56, 1.0, clamp(F * 1.25 + smoothstep(14.0, 48.0, dist), 0.0, 1.0)), 0.54, 1.0);
+          float bedVis = exp(-sigmaT.g * waterColDepth * 0.38) * (1.0 - F);
+          float alpha = clamp(mix(1.0 - bedVis * 0.48, 1.0, clamp(F * 1.28 + smoothstep(14.0, 46.0, dist), 0.0, 1.0)), 0.62, 1.0);
           fragColor = vec4(surfCol, alpha);
           return;
         }
