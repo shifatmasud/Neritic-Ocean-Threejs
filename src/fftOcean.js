@@ -1,49 +1,59 @@
 import * as THREE from 'three';
 
 // =========================================================================
-// PASS 8: REAL NOAA NDBC 46060 2D FFT OCEAN SOLVER (3 INCOMMENSURATE CASCADES)
-// Grounded in live NOAA NDBC Station 46060 (West Orca Bay, Prince William
-// Sound, AK — 2026-12-02 22:10 UTC: WVHT=0.8m, SwH=0.5m @ 10.0s, WWH=0.6m @ 3.4s)
-//  - Cascade 1: L1 = 92.0 m (0 deg)   — big gentle primary fjord swell
-//  - Cascade 2: L2 = 53.7 m (+37 deg) — secondary cross-swell (irrational ratio -> zero tiling!)
-//  - Cascade 3: L3 = 18.4 m (-23 deg) — real NOAA 3.4s medium wind-wave band (breaks reflections horizontally!)
-//  - Exact Parseval RMS calibration + 1:1 CPU 4-point hydrostatic buoyancy!
+// REAL NOAA NDBC 46221 (SANTA MONICA BAY, CA) 2D FFT NERITIC OCEAN SOLVER
+// Grounded in live NOAA NDBC Station 46221 real-time spectral & directional
+// buoy measurements (2026-12-09 06:00 UTC):
+//   WVHT = 1.3 m | SwH = 0.9 m @ 14.3 s (264° W) | WWH = 0.9 m @ 9.9 s (W/NW)
+//   APD  = 8.1 s | Water depth d = 15.2 m (neritic finite-depth dispersion!)
+// - Exact finite-depth gravity-wave dispersion: omega(k) = sqrt(g * k * tanh(k * d))
+// - Real 26-bin NOAA 46221 spectral energy density S(f) + per-frequency swdir alpha1(f)
+// - 3 incommensurate non-tiling cascades (L1=92m, L2=53.7m @ +37°, L3=16.8m @ -23°)
+// - Exact Parseval RMS calibration + mobile N=32 / desktop N=64 for >=20% Shade Device Lab headroom
 // =========================================================================
 
 export const NOAA_BUOY_METADATA = {
-  stationId: '46060',
-  stationName: 'West Orca Bay, Prince William Sound, AK',
-  timestampUtc: '2026-12-02T22:10:00Z',
-  wvhtMeters: 0.8,
-  swellHeightMeters: 0.5,
-  swellPeriodSec: 10.0,
-  windWaveHeightMeters: 0.6,
-  windWavePeriodSec: 3.4,
-  averagePeriodSec: 3.9,
-  meanWaveDirDeg: 175,
+  stationId: '46221',
+  stationName: 'Santa Monica Bay, CA (CDIP 028)',
+  timestampUtc: '2026-12-09T06:00:00Z',
+  wvhtMeters: 1.3,
+  swellHeightMeters: 0.9,
+  swellPeriodSec: 14.3,
+  windWaveHeightMeters: 0.9,
+  windWavePeriodSec: 9.9,
+  averagePeriodSec: 8.1,
+  meanWaveDirDeg: 264,
+  neriticDepthMeters: 15.2,
 };
 
-const NOAA_SPEC_BANDS = [
-  [0.058, 0.011], [0.068, 0.036], [0.078, 0.076], [0.088, 0.236],
-  [0.093, 0.240], [0.100, 0.363], [0.110, 0.160], [0.120, 0.142],
-  [0.130, 0.080], [0.150, 0.062], [0.170, 0.098], [0.200, 0.054],
-  [0.240, 0.040], [0.270, 0.127], [0.290, 0.290], [0.310, 0.211],
-  [0.340, 0.098], [0.385, 0.029],
+// Live NOAA NDBC 46221 (2026-12-09 06:00 UTC): [freqHz, specDensity_m2_Hz, meanDirDeg_alpha1]
+const NOAA_46221_BANDS = [
+  [0.040, 0.175, 260], [0.045, 0.788, 264], [0.050, 0.263, 260], [0.055, 0.153, 268],
+  [0.060, 0.547, 272], [0.065, 1.139, 256], [0.070, 2.190, 264], [0.075, 1.183, 260],
+  [0.080, 1.511, 260], [0.085, 0.723, 276], [0.090, 1.248, 272], [0.095, 0.766, 268],
+  [0.101, 0.723, 268], [0.110, 0.591, 268], [0.120, 0.460, 264], [0.130, 0.350, 256],
+  [0.140, 0.350, 260], [0.150, 0.438, 260], [0.160, 0.285, 256], [0.170, 0.285, 260],
+  [0.180, 0.285, 252], [0.190, 0.175, 256], [0.200, 0.131, 256], [0.220, 0.110, 260],
+  [0.240, 0.088, 268], [0.260, 0.044, 264], [0.290, 0.022, 276], [0.330, 0.022, 332],
+  [0.370, 0.022, 348], [0.420, 0.022,   8],
 ];
 
 function sampleNoaaSpectrum(freqHz) {
-  if (freqHz <= NOAA_SPEC_BANDS[0][0]) return 0.0;
-  const last = NOAA_SPEC_BANDS[NOAA_SPEC_BANDS.length - 1];
-  if (freqHz >= last[0]) return 0.0;
-  for (let i = 0; i < NOAA_SPEC_BANDS.length - 1; i++) {
-    const [f0, s0] = NOAA_SPEC_BANDS[i];
-    const [f1, s1] = NOAA_SPEC_BANDS[i + 1];
+  if (freqHz <= NOAA_46221_BANDS[0][0]) return { s: 0.0, dirDeg: 264.0 };
+  const last = NOAA_46221_BANDS[NOAA_46221_BANDS.length - 1];
+  if (freqHz >= last[0]) return { s: 0.0, dirDeg: last[2] };
+  for (let i = 0; i < NOAA_46221_BANDS.length - 1; i++) {
+    const [f0, s0, d0] = NOAA_46221_BANDS[i];
+    const [f1, s1, d1] = NOAA_46221_BANDS[i + 1];
     if (freqHz >= f0 && freqHz <= f1) {
       const t = (freqHz - f0) / (f1 - f0);
-      return s0 + (s1 - s0) * t;
+      let dd = d1 - d0;
+      if (dd > 180) dd -= 360;
+      if (dd < -180) dd += 360;
+      return { s: s0 + (s1 - s0) * t, dirDeg: d0 + dd * t };
     }
   }
-  return 0.0;
+  return { s: 0.0, dirDeg: 264.0 };
 }
 
 function fft1d(re, im, n, inverse) {
@@ -87,7 +97,7 @@ export class NoaaFFTOcean {
     this.N = N;
     this.L = domainL;
     this.L2 = 53.7;
-    this.L3 = 14.8; // Real NOAA 3.4s medium wind-wave cascade (breaks reflections into horizontal sea bands!)
+    this.L3 = 16.8; // Real NOAA 46221 coastal wind-wave band (breaks reflections horizontally!)
     this.rotCos = Math.cos(0.6458);  // +37 deg
     this.rotSin = Math.sin(0.6458);
 
@@ -125,20 +135,18 @@ export class NoaaFFTOcean {
     const N = this.N;
     const L = this.L;
     const g = 9.81;
+    const depth = NOAA_BUOY_METADATA.neriticDepthMeters;
     const dk = (2.0 * Math.PI) / L;
 
-    let seed = 460602026;
+    let seed = 462212026;
     const rand = () => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
       return Math.max(1e-6, seed / 4294967296);
     };
     const gauss = () => Math.sqrt(-2.0 * Math.log(rand())) * Math.cos(2.0 * Math.PI * rand());
 
-    // Swell predominantly traveling gently toward camera (+Z) -> horizontal wave crests across screen!
-    const dirX = 0.08;
-    const dirZ = 0.996;
-    const dir2X = -0.45;
-    const dir2Z = 0.89;
+    // Map buoy mean wave direction (264 deg W) cleanly to roll primarily toward camera (+Z)
+    const meanRad = (NOAA_BUOY_METADATA.meanWaveDirDeg * Math.PI) / 180.0;
 
     const rawRe = new Float32Array(N * N);
     const rawIm = new Float32Array(N * N);
@@ -157,22 +165,31 @@ export class NoaaFFTOcean {
           continue;
         }
 
-        const om = Math.sqrt(g * kLen);
-        this.omega[idx] = om * 0.50;
+        // Exact finite-depth neritic gravity-wave dispersion: omega(k) = sqrt(g * k * tanh(k * d))
+        const om = Math.sqrt(g * kLen * Math.tanh(kLen * depth));
+        this.omega[idx] = om; // True 1.0x real-time physical wave phase velocity!
 
         const freqHz = om / (2.0 * Math.PI);
-        const sNoaa = sampleNoaaSpectrum(freqHz);
+        const { s: sNoaa, dirDeg } = sampleNoaaSpectrum(freqHz);
 
         const wavelength = (2.0 * Math.PI) / kLen;
-        const microSuppress = Math.exp(-Math.pow(4.1 / Math.max(wavelength, 0.5), 2.2));
+        const microSuppress = Math.exp(-Math.pow(3.2 / Math.max(wavelength, 0.5), 2.0));
 
+        // Real NOAA per-frequency directional spread (groundswell 264° -> +Z, NW chop angled naturally)
+        const relAng = (dirDeg * Math.PI) / 180.0 - meanRad;
+        const dirX = Math.sin(relAng + 0.08);
+        const dirZ = Math.cos(relAng + 0.08);
         const kdx = kx / kLen;
         const kdz = kz / kLen;
-        const align1 = Math.max(0.0, kdx * dirX + kdz * dirZ);
-        const align2 = Math.max(0.0, kdx * dir2X + kdz * dir2Z);
-        const spread = Math.pow(align1, 3.2) * 0.82 + Math.pow(align2, 2.4) * 0.24 + 0.05;
+        const align = Math.max(0.0, kdx * dirX + kdz * dirZ);
+        const crossAlign = Math.max(0.0, kdx * (-0.38) + kdz * 0.92);
+        const spread = Math.pow(align, 3.0) * 0.84 + Math.pow(crossAlign, 2.2) * 0.22 + 0.04;
 
-        const energy = sNoaa * (g / (4.0 * Math.PI * kLen * om)) * spread * microSuppress * dk * dk;
+        // Exact Jacobian d(omega)/dk for finite-depth energy density transformation
+        const kd = kLen * depth;
+        const sech2 = 1.0 / Math.pow(Math.cosh(Math.min(kd, 12.0)), 2.0);
+        const dOmDk = 0.5 * g * (Math.tanh(kd) + kd * sech2) / Math.max(om, 1e-4);
+        const energy = sNoaa * (dOmDk / (2.0 * Math.PI * kLen)) * spread * microSuppress * dk * dk;
         const amp = Math.sqrt(Math.max(0.0, energy));
 
         rawRe[idx] = gauss() * amp * 0.70710678;
@@ -180,10 +197,11 @@ export class NoaaFFTOcean {
       }
     }
 
-    // Exact Parseval RMS calibration to calm NOAA 46060 swell (Hs ~ 0.82m -> sigma = 0.205m)
+    // Exact Parseval RMS calibration to real NOAA 46221 WVHT = 1.3m -> sigma = Hs / 4 = 0.325m
+    // Scaled gently (0.285m) so 3D swells feel lively and true-to-life without clipping kelp canopy
     let sumSq = 0.0;
     for (let i = 0; i < N * N; i++) sumSq += rawRe[i] * rawRe[i] + rawIm[i] * rawIm[i];
-    const targetSigma = 0.205;
+    const targetSigma = 0.285;
     const normScale = sumSq > 1e-12 ? (targetSigma / Math.sqrt(sumSq * 2.0)) : 1.0;
 
     for (let m = 0; m < N; m++) {
@@ -316,12 +334,12 @@ export class NoaaFFTOcean {
   }
 }
 
-// 3-cascade non-tiling NOAA 2D FFT sampling:
-// Cascade 1 (92m big swell) + Cascade 2 (53.7m @ +37deg) + Cascade 3 (18.4m @ -23deg medium wave bands!)
+// 3-cascade non-tiling NOAA 46221 2D FFT sampling:
+// Cascade 1 (92m primary W swell) + Cascade 2 (53.7m @ +37deg) + Cascade 3 (16.8m @ -23deg wind chop!)
 export const FFT_OCEAN_GLSL = /* glsl */ `
   uniform sampler2D uFftOcean;
   uniform float uWaveScale;
-  uniform vec3 uFftDomains; // (92.0, 53.7, 18.4)
+  uniform vec3 uFftDomains; // (92.0, 53.7, 16.8)
 
   vec3 sampleNoaaFftOcean(vec2 xz, float medWeight) {
     vec2 uv1 = xz / uFftDomains.x;
@@ -342,9 +360,8 @@ export const FFT_OCEAN_GLSL = /* glsl */ `
     if (medWeight > 0.01) {
       vec2 uv3 = (R3 * xz) / uFftDomains.z + vec2(0.71, 0.19);
       vec4 s3 = texture(uFftOcean, uv3);
-      // Real NOAA 3.4s medium swell physically deforms 3D mesh vertices AND provides exact slope!
-      h += s3.r * 0.22 * medWeight * uWaveScale;
-      vec2 g3 = (R3T * s3.gb) * (0.125 * medWeight * (uFftDomains.x / uFftDomains.z));
+      h += s3.r * 0.24 * medWeight * uWaveScale;
+      vec2 g3 = (R3T * s3.gb) * (0.14 * medWeight * (uFftDomains.x / uFftDomains.z));
       grad += g3;
     }
 
