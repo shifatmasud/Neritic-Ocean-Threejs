@@ -680,20 +680,23 @@ function createTexturedSeaweedMaterial(texture, sssColor, swayAmp, freq, specStr
         float rootAO = smoothstep(0.0, 0.38, vUv.y);
         albedo *= (0.18 + 0.82 * rootAO);
 
-        float wrapL = max(0.0, (dot(shadeN, uSunDir) + 0.28) / 1.28);
-        float backLight = pow(clamp(dot(V, -uSunDir) * 0.5 + 0.5, 0.0, 1.0), 2.2);
+        vec3 sunDir = getUnderSunDir();
+        vec3 sunCol = evalBeerSun(vWorldPos.y);
+        float wrapL = max(0.0, (dot(shadeN, sunDir) + 0.22) / 1.22);
+        float backLight = pow(clamp(dot(V, -sunDir) * 0.5 + 0.5, 0.0, 1.0), 2.2);
         float rim = pow(1.0 - max(dot(N, V), 0.0), 2.2);
 
-        vec3 H = normalize(uSunDir + V);
-        float spec = pow(max(dot(N, H), 0.0), 28.0) * uSpecStr;
+        vec3 H = normalize(sunDir + V);
+        float spec = pow(max(dot(N, H), 0.0), 32.0) * uSpecStr;
 
         BakedGISample gi = sampleBakedGI(vWorldPos, shadeN);
-        float giSun = mix(0.36, 1.08, gi.sunTrans);
-        vec3 sunDirect = vec3(1.12, 0.99, 0.76) * wrapL * giSun * gi.ao * uSunIntensity;
-        vec3 ambient = gi.indirect * 0.96 + gi.floorBounce * smoothstep(0.25, -0.5, shadeN.y) * 0.35;
-        vec3 sss = uSssColor * (0.20 + 0.48 * backLight + 0.34 * rim) * smoothstep(0.20, 0.95, vUv.y) * giSun * uSunIntensity;
+        float giSun = mix(0.28, 1.10, gi.sunTrans);
+        vec3 sunDirect = sunCol * wrapL * giSun * gi.ao * uSunIntensity;
+        vec3 ambient = gi.indirect * 0.52 + gi.floorBounce * smoothstep(0.25, -0.5, shadeN.y) * 0.24;
+        float caust = sampleOrganicCaustics(vWorldPos, uTime) * max(0.0, shadeN.y * 0.5 + 0.5) * giSun;
+        vec3 sss = uSssColor * sunCol * (0.18 + 0.52 * backLight + 0.36 * rim) * smoothstep(0.20, 0.95, vUv.y) * giSun * uSunIntensity;
 
-        vec3 lit = albedo * (sunDirect + ambient) + sss + vec3(0.86, 0.94, 0.90) * spec;
+        vec3 lit = albedo * (sunDirect + ambient + sunCol * caust * 0.72 * uSunIntensity) + sss + sunCol * vec3(0.86, 0.94, 0.90) * spec;
         fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
       }
     `,
