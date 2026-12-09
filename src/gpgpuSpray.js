@@ -174,7 +174,7 @@ export function createGpgpuWaveSpray(renderer, fftOcean, isMobileDev = false) {
           float slopeMag = length(wS.yz) * hScale;
           float crestScore = crestH + slopeMag * 0.42;
 
-          if (crestH > 0.17 && crestScore > 0.25) {
+          if (crestH > 0.46 && crestScore > 0.66) {
             float r1 = gpHash(seed.xy + vec2(cycle, 7.1));
             float r2 = gpHash(seed.yx + vec2(11.3, cycle));
             float r3 = gpHash(seed.zw + vec2(cycle * 0.7, 5.9));
@@ -263,7 +263,7 @@ export function createGpgpuWaveSpray(renderer, fftOcean, isMobileDev = false) {
           float slopeMag = length(wS.yz) * hScale;
           float crestScore = crestH + slopeMag * 0.42;
 
-          if (crestH > 0.17 && crestScore > 0.25) {
+          if (crestH > 0.46 && crestScore > 0.66) {
             vec2 horiz = -wS.yz * 1.12 * hScale;
             float rLife = 0.55 + 0.45 * gpHash(seed.xy + vec2(cycle, 13.7));
             float startY = uSurfaceY + crestH + mix(0.08, 0.14, isSpray);

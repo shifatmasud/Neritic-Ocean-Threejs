@@ -21,6 +21,7 @@ const CAMERA_PRESETS = {
   corridor: { label: 'Kelp Corridor',  pos: [0.0, 2.55, 13.6],   target: [0.0, 4.35, -18.0] },
   canopy:   { label: 'Sunlit Canopy',  pos: [-0.8, 3.80, 9.2],   target: [0.6, 10.6, -12.0] },
   surface:  { label: 'Above Ocean',    pos: [0.0, 15.6, 18.0],   target: [0.0, 15.2, -34.0] },
+  backlit:  { label: 'Backlit Waves',  pos: [-1.2, 13.85, 14.0], target: [1.8, 12.35, -18.0] },
   aerial:   { label: 'Ocean Horizon',  pos: [-10.0, 20.5, 24.0], target: [0.0, 15.0, -30.0] },
   reef:     { label: 'Reef Floor',     pos: [-1.4, 1.35, 11.4],  target: [1.8, 1.05, 2.0] },
   school:   { label: 'Silver School',  pos: [2.2, 4.30, -2.5],   target: [0.6, 4.65, -20.0] },
@@ -143,9 +144,7 @@ function initKelpForestScene() {
   const SIM_W = 56.0, SIM_H = 56.0, SIM_CX = 0.0, SIM_CZ = -4.0;
   const simBounds = new THREE.Vector4(SIM_CX, SIM_CZ, 1.0 / SIM_W, 1.0 / SIM_H);
   const gpgpuWater = new GPGPUWater(renderer, isMobileDev ? 192 : 256, SIM_W, SIM_H);
-  gpgpuWater.addCapsuleWake(0.42, 0.36, 0.58, 0.54, 0.45, -0.14);
-  gpgpuWater.addDrop(0.50, 0.46, 0.72, -0.18);
-  for (let s = 0; s < 4; s++) gpgpuWater.step();
+  // Clean undisturbed ocean at startup; interactive ripples & wakes spawn on pointer/touch input
   gpgpuWater.updateNormals();
 
   const waterAndRays = createWaterSurfaceAndRays(fftOcean, reflectRT.texture, isMobileDev, gpgpuWater.getTexture(), simBounds);
@@ -300,8 +299,8 @@ function initKelpForestScene() {
           accum += beamSpectrum * (shaftDensity * shadowCarve * surfSoft * viewExt * segDt);
         }
 
-        // Physical aqua-emerald volumetric scattering (zero desaturated milky-grey veil!)
-        vec3 rayCol = accum * phase * vec3(0.32, 0.88, 0.92) * 0.16 * uRayStrength * uSunIntensity;
+        // Clean Caribbean turquoise-aqua volumetric scattering (zero milky-grey veil!)
+        vec3 rayCol = accum * phase * vec3(0.28, 0.94, 0.98) * 0.17 * uRayStrength * uSunIntensity;
         rayCol = rayCol / (vec3(1.0) + rayCol * 0.45);
         fragColor = vec4(rayCol, 1.0);
       }
@@ -323,8 +322,10 @@ function initKelpForestScene() {
       tGodrays:     { value: godrayRT.texture },
       tDepth:       { value: sceneDepthTex },
       uTexelSize:   { value: new THREE.Vector2(1.0 / rtW, 1.0 / rtH) },
-      uExposure:    { value: DEFAULT_EXPOSURE },
-      uBloomWeight: { value: 0.22 },
+      uExposure:     { value: DEFAULT_EXPOSURE },
+      uBloomWeight:  { value: 0.22 },
+      uWaterlineMix: { value: 0.0 },
+      uTime:         KELP_UNIFORMS.uTime,
     },
     vertexShader: /* glsl */ `out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
     fragmentShader: /* glsl */ `
@@ -335,6 +336,8 @@ function initKelpForestScene() {
       uniform vec2 uTexelSize;
       uniform float uExposure;
       uniform float uBloomWeight;
+      uniform float uWaterlineMix;
+      uniform float uTime;
       in vec2 vUv;
       out vec4 fragColor;
 
@@ -345,7 +348,16 @@ function initKelpForestScene() {
       }
 
       void main() {
-        vec3 col = texture(tDiffuse, vUv).rgb;
+        vec2 sampleUv = vUv;
+        float meniscusGlow = 0.0;
+        if (uWaterlineMix > 0.005) {
+          float waveBand = 0.50 + sin(vUv.x * 11.0 + uTime * 2.8) * 0.018 + cos(vUv.x * 23.0 - uTime * 3.4) * 0.008;
+          float dBand = abs(vUv.y - waveBand);
+          float bandMask = exp(-dBand * 52.0) * uWaterlineMix;
+          sampleUv.y = clamp(vUv.y + sin(vUv.x * 18.0 + uTime * 3.6) * 0.014 * bandMask, 0.001, 0.999);
+          meniscusGlow = bandMask * 0.14;
+        }
+        vec3 col = texture(tDiffuse, sampleUv).rgb + vec3(0.06, 0.24, 0.28) * meniscusGlow;
 
         vec2 d = uTexelSize * 0.75;
         vec3 nw = texture(tDiffuse, vUv + vec2(-d.x, -d.y)).rgb;
@@ -707,6 +719,7 @@ function initKelpForestScene() {
     renderer.setRenderTarget(godrayRT);
     renderer.render(godrayScene, godrayCam);
 
+    postMat.uniforms.uWaterlineMix.value = Math.max(0.0, 1.0 - Math.abs(camera.position.y - SURFACE_Y) / 0.52);
     renderer.setRenderTarget(null);
     renderer.render(postScene, postCam);
 

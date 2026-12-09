@@ -187,74 +187,123 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
         float simWakeFoam = clamp(abs(simSample.r) * 1.9 + length(simN) * 1.35, 0.0, 1.0) * simEdgeFade;
 
         // =====================================================================
-        // PATH A: AIR-FACING TOP SIDE
+        // PATH A: AIR-FACING TOP SIDE — CLEAN CARIBBEAN OPTICS & BACKLIT SSS
+        // Zero fake albedo textures, zero normal-map textures, zero noise normals!
         // =====================================================================
         if (gl_FrontFacing) {
-          float distFade = 1.0 - smoothstep(62.0, 225.0, dist);
-          float medWN    = 1.0 - smoothstep(38.0, 138.0, dist);
+          float distFade = 1.0 - smoothstep(64.0, 235.0, dist);
+          float medWN    = 1.0 - smoothstep(42.0, 148.0, dist);
           vec3 wCont     = sampleNoaaFftOcean(vWorldPos.xz, medWN);
-          vec3 contN     = normalize(vec3(-wCont.y * 1.48 * distFade, 1.0, -wCont.z * 1.48 * distFade));
+          vec3 contN     = normalize(vec3(-wCont.y * 1.54 * distFade, 1.0, -wCont.z * 1.54 * distFade));
           vec3 geoN      = normalize(vGeoNormal);
           if (geoN.y < 0.0) geoN = -geoN;
 
-          float capFade = (1.0 - smoothstep(14.0, 58.0, dist)) * distFade;
-          vec2 capN = vec2(0.0);
-          if (capFade > 0.02) {
-            vec2 cUv1 = vWorldPos.xz * 1.45 + vec2(uTime * 0.55, uTime * 1.15);
-            vec2 cUv2 = vWorldPos.xz * 2.85 + vec2(-uTime * 0.72, uTime * 0.92);
-            float c1 = sgNoise2(cUv1) - 0.5;
-            float c2 = sgNoise2(cUv2) - 0.5;
-            capN = vec2(c1 * 0.14 + c2 * 0.09, c1 * 0.11 - c2 * 0.12) * capFade;
+          // Pure mathematical 6-harmonic dispersive wind-capillary ripples warped by real FFT swell elevation
+          // Eliminates parallel banding AND waxiness with ZERO normal-map textures!
+          float capFade = (1.0 - smoothstep(18.0, 76.0, dist)) * distFade;
+          float fineFade = (1.0 - smoothstep(5.0, 26.0, dist)) * capFade;
+          vec2 capGrad = vec2(0.0);
+          if (capFade > 0.015) {
+            vec2 p = vWorldPos.xz;
+            float swellWarp = wCont.x * 2.15;
+            // Short wind-chop harmonics with wide directional spread & FFT swell phase modulation
+            vec2 k1 = vec2( 0.85,  2.35); float ph1 = dot(k1, p) + swellWarp - uTime * 4.88;
+            vec2 k2 = vec2(-2.60,  2.05); float ph2 = dot(k2, p) - swellWarp * 0.8 - uTime * 5.75;
+            vec2 k3 = vec2( 3.90, -1.75); float ph3 = dot(k3, p) + swellWarp * 0.7 - uTime * 6.52;
+            vec2 k4 = vec2(-1.45, -4.40); float ph4 = dot(k4, p) - swellWarp * 0.9 - uTime * 6.75;
+            capGrad  = k1 * (cos(ph1) * 0.018) + k2 * (cos(ph2) * 0.015)
+                     + k3 * (cos(ph3) * 0.011) + k4 * (cos(ph4) * 0.009);
+            capGrad *= capFade;
+            if (fineFade > 0.015) {
+              // Crisp surface-tension capillary wavelets (wavelengths ~0.35m - 0.60m)
+              vec2 k5 = vec2( 7.20,  6.40); float ph5 = dot(k5, p) + swellWarp * 1.4 - uTime * 10.2;
+              vec2 k6 = vec2(-8.80,  5.90); float ph6 = dot(k6, p) - swellWarp * 1.2 - uTime * 10.8;
+              capGrad += (k5 * (cos(ph5) * 0.0068) + k6 * (cos(ph6) * 0.0054)) * fineFade;
+            }
           }
-          vec3 N = normalize(mix(geoN, contN, 0.68) + vec3(simN.x * 1.55 + capN.x, 0.0, simN.y * 1.55 + capN.y));
+          // Decouple macro NOAA FFT swell normal (for deep volume & backlit SSS) from capillary surface normal (for Fresnel & GGX glitter)!
+          vec3 macroN = normalize(mix(geoN, contN, 0.78) + vec3(simN.x * 1.55, 0.0, simN.y * 1.55));
+          vec3 N = normalize(macroN + vec3(-capGrad.x, 0.0, -capGrad.y));
 
           float NdotV = max(dot(N, V), 0.001);
+          float macroNdotV = max(dot(macroN, V), 0.001);
           float F = evalAirWaterFresnel(NdotV);
-          vec3 refrDir = refract(-V, N, 1.0 / 1.333);
+          vec3 refrDir = refract(-V, macroN, 1.0 / 1.333);
 
-          vec3 Nsoft = normalize(mix(vec3(0.0, 1.0, 0.0), N, 0.64));
+          // Crisp Fresnel sky reflection using capillary-detailed surface normal
+          vec3 Nsoft = normalize(mix(vec3(0.0, 1.0, 0.0), N, 0.80));
           vec3 reflDirSoft = reflect(-V, Nsoft);
-          reflDirSoft.y = max(reflDirSoft.y, 0.024);
+          reflDirSoft.y = max(reflDirSoft.y, 0.018);
           vec3 skyRefl = evalSkyReflection(reflDirSoft);
 
-          // Linear-calibrated deep sapphire-to-emerald neritic ocean volume (ZERO neon-cyan foreground!)
-          float sunUpwell = 0.84 + 0.16 * max(dot(N, uSunDir), 0.0);
-          float waveElev  = mix(vWaveH, wCont.x * 1.58 * distFade, 0.60);
-          float optDepth  = mix(11.5, 2.4, smoothstep(-0.45, 0.48, waveElev)) / max(0.32, -refrDir.y);
-          vec3 beerTrans  = exp(-uSigma * optDepth * 1.18);
-          vec3 deepCaribbean  = vec3(0.001, 0.022, 0.072);
-          vec3 midTurquoise   = vec3(0.003, 0.098, 0.168);
-          vec3 crystalAqua    = vec3(0.010, 0.225, 0.255);
-          vec3 waterBody = mix(deepCaribbean, midTurquoise, clamp(beerTrans.g * 1.05, 0.0, 1.0));
-          waterBody = mix(waterBody, crystalAqua, clamp(beerTrans.r * 1.25, 0.0, 1.0) * 0.56);
-          waterBody *= mix(0.76, 1.16, smoothstep(-0.45, 0.45, waveElev)) * sunUpwell * uSunIntensity;
+          // Subtle drifting cloud shadow projection onto the Caribbean ocean surface
+          vec2 cloudShadowUv = (vWorldPos.xz + uSunDir.xz * (85.0 / max(0.25, uSunDir.y))) * 0.0085 + vec2(uTime * 0.006, -uTime * 0.003);
+          float cloudCover = smoothstep(0.50, 0.82, sgNoise2(cloudShadowUv));
+          float sunVis = mix(1.0, 0.68, cloudCover * 0.55);
 
-          // Luminous emerald-jade backlit wave-crest SSS (strictly on sunlit thin crests, keeping troughs deep sapphire!)
-          float waveCrest = smoothstep(0.02, 0.58, waveElev);
-          float faceSlope = clamp(1.0 - N.y, 0.0, 1.0);
-          vec3 sssLightDir = normalize(uSunDir + N * 0.44);
-          float backScatter = pow(clamp(dot(V, -sssLightDir), 0.0, 1.0), 2.1);
-          float faceTrans   = pow(clamp(dot(N, uSunDir) * 0.5 + 0.5, 0.0, 1.0), 1.5) * (0.40 + 0.60 * (1.0 - NdotV));
-          vec3 sssAqua   = vec3(0.006, 0.28, 0.25);
-          vec3 sssApex   = vec3(0.030, 0.44, 0.38);
-          float sssAmt   = (waveCrest * (0.34 * faceTrans + 1.18 * backScatter) + faceSlope * waveCrest * 0.46) * distFade;
-          vec3 waveSSS   = mix(sssAqua, sssApex, pow(waveCrest, 1.7)) * sssAmt * uSunIntensity;
+          // Physical Jerlov Type I Caribbean radiative transfer (LINEAR-CALIBRATED, ZERO fake albedo paint!)
+          vec3 sigmaA = vec3(0.42, 0.048, 0.034);
+          vec3 sigmaS = vec3(0.005, 0.098, 0.112);
+          vec3 sigmaT = sigmaA + sigmaS;
+
+          // Analytic seabed column depth along the Snell-refracted macro ray (ZERO capillary grid artifacts!)
+          float waveElev = mix(vWaveH, wCont.x * 1.58 * distFade, 0.65);
+          vec2 bedXZ = vWorldPos.xz + refrDir.xz * (9.5 / max(0.32, -refrDir.y));
+          float cxB = sin(bedXZ.y * 0.055 + 0.35) * 0.75 + cos(bedXZ.y * 0.028) * 0.25;
+          float bedY = smoothstep(2.6, 12.0, abs(bedXZ.x - cxB)) * 0.85
+                     + sin(bedXZ.x * 0.14 + bedXZ.y * 0.11) * 0.15
+                     + smoothstep(-16.0, -52.0, bedXZ.y) * 0.65;
+          float waterColDepth = max(1.8, (uSurfaceY + waveElev) - bedY);
+          float deepOpenBias = smoothstep(22.0, 155.0, dist) * 15.0;
+          float troughDepth = mix(8.4, 0.0, smoothstep(-0.46, 0.42, waveElev));
+          float optPath = (waterColDepth + deepOpenBias + troughDepth) / max(0.30, -refrDir.y);
+
+          // Analytical single-scattering volume integral calibrated in linear HDR space:
+          vec3 singleScatterAlbedo = sigmaS / sigmaT;
+          vec3 volDepthFactor = vec3(1.0) - exp(-sigmaT * optPath * 0.45);
+          float slopeShade = 0.52 + 0.48 * max(dot(macroN, uSunDir), 0.0);
+          vec3 downwellIrrad = vec3(0.80, 1.18, 1.18) * slopeShade * sunVis * uSunIntensity;
+          vec3 depthAtten = exp(-sigmaA * (troughDepth * 0.84 + deepOpenBias * 0.10));
+          float troughContrast = mix(0.66, 1.14, smoothstep(-0.42, 0.38, waveElev));
+          vec3 waterBody = singleScatterAlbedo * volDepthFactor * downwellIrrad * depthAtten * troughContrast * 0.33;
+
+          // Subtle sunlit carbonate sand bounce transmitted through clear shallow corridor water
+          vec3 sandBounce = vec3(0.42, 0.48, 0.42) * exp(-sigmaT * optPath * 0.52) * (1.0 - smoothstep(14.0, 62.0, dist)) * sunVis * uSunIntensity;
+          waterBody += sandBounce * 0.22;
+
+          // RADIANT BACKLIT WAVE-FACE SUBSURFACE SCATTERING (SSS) — PURELY MACRO-SWELL DRIVEN!
+          // Eliminates 100% of foreground capillary crosshatch; glow hugs only genuine rolling ocean swell crests!
+          float waveCrest = smoothstep(-0.02, 0.42, waveElev);
+          float upperLip  = smoothstep(0.14, 0.50, waveElev);
+          float faceSteep = smoothstep(0.04, 0.30, length(macroN.xz));
+          float thinWall  = clamp(waveCrest * (0.45 + 0.85 * faceSteep), 0.0, 1.0);
+          vec3 internalSun = normalize(vec3(uSunDir.x, uSunDir.y * 0.34, uSunDir.z) + macroN * 0.52);
+          float cosBack = clamp(dot(V, -internalSun), 0.0, 1.0);
+          float hgBack = pow(cosBack, 1.70) * 1.55 + pow(cosBack, 4.4) * 1.65;
+          float grazingWall = pow(1.0 - macroNdotV, 1.25) * faceSteep * (0.48 + 0.52 * clamp(dot(macroN, uSunDir) * 0.5 + 0.5, 0.0, 1.0));
+          vec3 sssTurquoise = exp(-sigmaA * 1.15) * vec3(0.02, 0.74, 0.66);
+          vec3 sssAquaCore  = exp(-sigmaA * 0.52) * vec3(0.09, 1.18, 1.00);
+          float sssEnergy = (thinWall * (hgBack * 0.90 + grazingWall * 0.60) + upperLip * hgBack * 0.46) * distFade * sunVis * uSunIntensity;
+          vec3 waveSSS = mix(sssTurquoise, sssAquaCore, clamp(pow(waveCrest, 1.35) + upperLip * 0.35, 0.0, 1.0)) * sssEnergy * 0.82;
           waterBody += waveSSS;
 
-          // Fresnel-weighted crisp micro-facet sun glitter
+          // Clean GGX microfacet sun glitter (distance-adaptive roughness -> crisp sparkling liquid facets!)
           vec3 H = normalize(uSunDir + V);
           float NdotH = max(dot(N, H), 0.0);
-          float glitterF = 0.35 + 0.65 * F;
-          float specTight = pow(NdotH, 480.0) * 4.4 * (0.35 + 0.65 * distFade);
-          float specBroad = pow(NdotH, 48.0) * 0.24;
-          vec3 sunGleam = vec3(1.22, 1.15, 0.98) * (specTight + specBroad) * glitterF * uSunIntensity;
+          float rough = mix(0.018, 0.092, smoothstep(8.0, 165.0, dist));
+          float a2 = rough * rough;
+          float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+          float ggxNdf = a2 / max(3.14159265 * denom * denom, 1e-4);
+          float specGlint = min(ggxNdf * 0.036, 9.5) * (0.32 + 0.68 * F);
+          float specHalo  = pow(NdotH, 52.0) * 0.14 * F;
+          vec3 sunGleam = vec3(1.28, 1.18, 1.00) * (specGlint + specHalo) * sunVis * uSunIntensity;
 
           vec3 surfCol = mix(waterBody, skyRefl, clamp(F, 0.02, 0.985)) + sunGleam;
 
-          // Tight, realistic breaking-crest & wake cellular volumetric foam (leaves 80%+ clean glossy ocean!)
+          // Clean water: restrained breaking-crest & wake volumetric foam (90%+ clean glossy Caribbean ocean!)
           float slopeMag = length(wCont.yz) * distFade;
-          float crestBreak = smoothstep(0.38, 0.74, waveElev * 0.78 + slopeMag * 0.62) * (1.0 - smoothstep(32.0, 108.0, dist));
-          float foamDrive = max(crestBreak, simWakeFoam * 0.68);
+          float crestBreak = smoothstep(0.52, 0.84, waveElev * 0.72 + slopeMag * 0.74) * (1.0 - smoothstep(28.0, 96.0, dist));
+          float foamDrive = max(crestBreak, simWakeFoam * 0.62);
           if (foamDrive > 0.02) {
             vec2 parallaxDir = (V.xz / max(0.36, V.y)) * 0.26;
             vec2 sunOffXZ = normalize(uSunDir.xz + vec2(0.01, -0.01)) * 0.14;
@@ -304,7 +353,9 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
           vec3 horizSky = evalSkyGradient(normalize(vec3(rayDir.x, max(0.004, rayDir.y + 0.010), rayDir.z)), false);
           surfCol = mix(surfCol, horizSky, clamp(horizFog, 0.0, 0.99));
 
-          float alpha = clamp(mix(0.76, 1.0, clamp(F * 1.40 + smoothstep(16.0, 56.0, dist), 0.0, 1.0)), 0.76, 1.0);
+          // Physical transparency: crystal-clear look into sunlit corridor below at steep view angles, opaque at grazing Fresnel & distance
+          float bedVis = exp(-sigmaT.g * waterColDepth * 0.36) * (1.0 - F);
+          float alpha = clamp(mix(1.0 - bedVis * 0.56, 1.0, clamp(F * 1.25 + smoothstep(14.0, 48.0, dist), 0.0, 1.0)), 0.54, 1.0);
           fragColor = vec4(surfCol, alpha);
           return;
         }
@@ -343,11 +394,11 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
         float criticalRim = smoothstep(0.76, 0.96, sin2T_mid) * smoothstep(1.14, 0.96, sin2T_mid);
         vec3 snellRimGlow = vec3(0.68, 0.96, 1.00) * criticalRim * 0.56 * uSunIntensity;
 
-        // Rich dark glossy liquid-mercury sapphire-teal TIR framing the radiant Snell's window!
+        // Glossy Caribbean liquid-mercury turquoise-sapphire TIR framing the radiant Snell's window
         float slopeHighlight = clamp(length(totalSlope) * 0.88, 0.0, 1.0);
         float sunFace = pow(max(dot(-N, uSunDir), 0.0), 3.0);
-        vec3 deepMercury = vec3(0.0015, 0.018, 0.042) * uSunIntensity;
-        vec3 brightMercury = vec3(0.012, 0.105, 0.165) * uSunIntensity;
+        vec3 deepMercury = vec3(0.002, 0.040, 0.068) * uSunIntensity;
+        vec3 brightMercury = vec3(0.016, 0.185, 0.235) * uSunIntensity;
         vec3 reflFallback = mix(deepMercury, brightMercury, smoothstep(0.12, 0.82, slopeHighlight * 0.65 + sunFace * 0.55));
         vec3 reflectedCol = reflFallback;
 

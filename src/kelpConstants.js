@@ -10,11 +10,12 @@ export const DEFAULT_EXPOSURE = 1.02;
 
 export const SUN_DIRECTION = new THREE.Vector3(0.06, 0.94, -0.34).normalize();
 
-export const WATER_FOG_COLOR    = new THREE.Color('#074258');
-export const WATER_DEEP_COLOR   = new THREE.Color('#02182b');
-export const WATER_ZENITH_COLOR = new THREE.Color('#187fa0');
+export const WATER_FOG_COLOR    = new THREE.Color('#077f92');
+export const WATER_DEEP_COLOR   = new THREE.Color('#02324c');
+export const WATER_ZENITH_COLOR = new THREE.Color('#14c4cc');
 
-export const BEER_LAMBERT_SIGMA = new THREE.Vector3(0.105, 0.036, 0.030);
+// Clean Jerlov Type I Caribbean optical attenuation (fast red drop-off, crystal turquoise-aqua transmission)
+export const BEER_LAMBERT_SIGMA = new THREE.Vector3(0.155, 0.030, 0.025);
 
 function createDummyGi3D(r, g, b, a) {
   const tex = new THREE.Data3DTexture(new Uint8Array([r, g, b, a]), 1, 1, 1);
@@ -357,15 +358,15 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
     float subDist = dist * subFrac;
     float airMix  = smoothstep(0.0, 0.28, 1.0 - subFrac);
 
-    float dEff = mix(max(0.0, subDist - 6.2), subDist, airMix);
-    vec3 trans = exp(-uSigma * dEff * mix(0.86, 1.35, airMix));
+    float dEff = mix(max(0.0, subDist - 6.8), subDist, airMix);
+    vec3 trans = exp(-uSigma * dEff * mix(0.76, 1.15, airMix));
     vec3 underScatter = getWaterVolumeColor(rayDir);
-    vec3 airViewScatter = mix(vec3(0.006, 0.055, 0.095), vec3(0.015, 0.14, 0.19), exp(-subDist * 0.10)) * uSunIntensity;
+    vec3 airViewScatter = mix(vec3(0.004, 0.14, 0.19), vec3(0.016, 0.34, 0.38), exp(-subDist * 0.085)) * uSunIntensity;
     vec3 scatter = mix(underScatter, airViewScatter, airMix);
 
-    float fogAmt = 1.0 - exp(-dEff * mix(0.026, 0.11, airMix));
-    vec3 attenuated = color * mix(vec3(1.0), trans, mix(0.78, 1.0, airMix));
-    return mix(attenuated, scatter, clamp(fogAmt, 0.0, 0.94));
+    float fogAmt = 1.0 - exp(-dEff * mix(0.022, 0.085, airMix));
+    vec3 attenuated = color * mix(vec3(1.0), trans, mix(0.76, 1.0, airMix));
+    return mix(attenuated, scatter, clamp(fogAmt, 0.0, 0.92));
   }
 `;
 
