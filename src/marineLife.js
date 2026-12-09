@@ -6,11 +6,11 @@ import {
 } from './kelpConstants.js';
 
 // =========================================================================
-// MARINE LIFE & ATMOSPHERE — V12 COHESIVE 3D CURVY-LOOP SCHOOLING FISH
+// MARINE LIFE & ATMOSPHERE — V13 COHESIVE 3D CURVY-LOOP SCHOOLING FISH
 // 1. 1,150 Sleek 8-Tri Pyramid Silver Fish swimming together head-first along
 //    a closed, organic 3D figure-8 curvy loop path in the sunlit kelp corridor!
 //    - 100% GPU vertex-shader Frenet tangent orientation + natural turn banking
-//    - Synchronized organic schooling wave + individual tail-fin undulation
+//    - Snell-refracted & Beer-Lambert depth-attenuated metallic scale glints
 // 2. 210 Optically Refractive Micro Water Bubbles drifting with underwater current
 // 3. 220 Sunlit Marine Snow Motes carried by the underwater surge
 // =========================================================================
@@ -46,8 +46,6 @@ export function createMarineLife() {
   // -----------------------------------------------------------------------
   const fishCount = 1150;
   const fishGeo = createPyramidFishGeometry();
-  // aFishPath: x = arcOffset along school ribbon, y = radialRight, z = radialUp, w = scale
-  // aFishAnim: x = swimPhase, y = tailSpeed, z = weaveAmp, w = lanePhase
   const fishPathArr = new Float32Array(fishCount * 4);
   const fishAnimArr = new Float32Array(fishCount * 4);
 
@@ -64,8 +62,6 @@ export function createMarineLife() {
       out vec3 vNormal;
       out float vLocalY;
 
-      // Graceful closed 3D curvy figure-8 / meandering loop right through the sunlit kelp corridor!
-      // Stays cleanly inside x in [-4.5..+4.5], y in [2.6..6.2], z in [-21..-9] avoiding kelp trunks
       vec3 evalSchoolLoop(float s) {
         float x = sin(s) * 3.45 + sin(s * 2.0 + 0.5) * 0.95;
         float y = 4.35 + sin(s * 2.0 + 0.8) * 1.05 + cos(s * 3.0) * 0.28;
@@ -84,11 +80,9 @@ export function createMarineLife() {
         float weaveAmp  = aFishAnim.z;
         float lanePhase = aFishAnim.w;
 
-        // Advance the entire school cohesively along the closed 3D curvy loop!
         float loopSpeed = 0.26 * (0.65 + 0.35 * uCurrentStr);
         float s = uTime * loopSpeed - arcOff;
 
-        // Evaluate curve position, forward tangent, and curvature for natural turn banking!
         vec3 pCenter = evalSchoolLoop(s);
         vec3 pAhead  = evalSchoolLoop(s + 0.06);
         vec3 pBehind = evalSchoolLoop(s - 0.06);
@@ -99,25 +93,21 @@ export function createMarineLife() {
         vec3 right   = normalize(cross(fwd, worldUp));
         vec3 up      = normalize(cross(right, fwd));
 
-        // Natural centripetal banking roll as the fish school leans into curvy turns!
         float turnYaw = dot(cross(fwd, fwdNext), worldUp);
         float bankAng = clamp(turnYaw * 5.5, -0.52, 0.52);
         float cb = cos(bankAng), sb = sin(bankAng);
         vec3 bankedRight = right * cb + up * sb;
         vec3 bankedUp    = -right * sb + up * cb;
 
-        // Subtle living organic school breathing & individual micro-weaving inside the baitball
         float breath = 1.0 + 0.14 * sin(uTime * 0.9 + arcOff * 2.2);
         float wR = sin(uTime * 1.45 + lanePhase) * weaveAmp;
         float wU = cos(uTime * 1.20 + lanePhase * 1.3) * weaveAmp * 0.72;
         vec3 worldOffset = bankedRight * (radRight * breath + wR) + bankedUp * (radUp * breath + wU);
 
-        // Individual fish swimming tail undulation (head at +Z steady, tail at -Z wags smoothly)
         vec3 lp = position * fishScale;
         float tailMask = smoothstep(0.25 * fishScale, -0.50 * fishScale, lp.z);
         lp.x += sin(uTime * (9.5 + tailSpeed * 3.5) + swimPhase) * 0.085 * fishScale * tailMask;
 
-        // Orient fish head-first along exact curve tangent + banked roll!
         mat3 basis = mat3(bankedRight, bankedUp, fwd);
         vec3 worldPos = pCenter + worldOffset + basis * lp;
         vec3 worldNorm = normalize(basis * normal);
@@ -139,21 +129,22 @@ export function createMarineLife() {
       void main() {
         vec3 N = normalize(vNormal);
         vec3 V = normalize(cameraPosition - vWorldPos);
-        vec3 H = normalize(uSunDir + V);
+        vec3 sunDir = getUnderSunDir();
+        vec3 sunCol = evalBeerSun(vWorldPos.y);
+        vec3 H = normalize(sunDir + V);
 
         vec3 dorsalCol   = vec3(0.05, 0.18, 0.22);
         vec3 silverFlank = vec3(0.46, 0.66, 0.70);
         vec3 albedo = mix(silverFlank, dorsalCol, smoothstep(-0.02, 0.04, vLocalY));
 
-        float NdotL = max(dot(N, uSunDir), 0.0);
-        // Shimmering silvery metallic flash as the school banks together through turns!
-        float spec = pow(max(dot(N, H), 0.0), 22.0) * 1.45;
+        float NdotL = max(dot(N, sunDir), 0.0);
+        float spec = pow(max(dot(N, H), 0.0), 26.0) * 1.55;
 
         BakedGISample gi = sampleBakedGI(vWorldPos, N);
-        float giSun = mix(0.40, 1.12, gi.sunTrans);
-        vec3 bellyBounce = gi.floorBounce * smoothstep(0.25, -0.55, N.y) * 0.55;
-        vec3 lit = albedo * ((0.22 + 0.68 * NdotL) * giSun * uSunIntensity + gi.indirect * 0.88 + bellyBounce)
-                 + vec3(0.92, 1.00, 1.00) * spec * giSun * uSunIntensity;
+        float giSun = mix(0.36, 1.12, gi.sunTrans);
+        vec3 bellyBounce = gi.floorBounce * smoothstep(0.25, -0.55, N.y) * 0.52;
+        vec3 lit = albedo * (sunCol * (0.14 + 0.78 * NdotL) * giSun * uSunIntensity + gi.indirect * 0.80 + bellyBounce)
+                 + sunCol * vec3(0.92, 1.00, 1.00) * spec * giSun * uSunIntensity;
 
         vec3 fogged = applyUnderwaterFog(lit, vWorldPos, cameraPosition);
         fragColor = vec4(mix(lit, fogged, 0.84), 1.0);
@@ -164,13 +155,12 @@ export function createMarineLife() {
   const fishInst = new THREE.InstancedMesh(fishGeo, fishMat, fishCount);
   const identMat = new THREE.Matrix4();
   for (let i = 0; i < fishCount; i++) {
-    // Cohesive hydrodynamic teardrop/ribbon distribution along ~1.55 radians of the curvy loop!
-    const t = Math.pow(rng(), 0.78); // 0 = leading vanguard, 1 = tapering tail of school
-    const env = Math.sin(t * Math.PI); // Tight leading nose, lush swelling middle, feathered tail
+    const t = Math.pow(rng(), 0.78);
+    const env = Math.sin(t * Math.PI);
     const arcOffset = t * 1.55;
 
     const rAng = rng() * Math.PI * 2;
-    const rMag = Math.pow(rng(), 0.82); // Denser core, organic feathered outer margin
+    const rMag = Math.pow(rng(), 0.82);
     const radRight = (0.28 + 1.45 * env) * rMag * Math.cos(rAng);
     const radUp    = (0.20 + 0.92 * env) * rMag * Math.sin(rAng);
     const s        = 0.20 + rng() * 0.14;
@@ -246,7 +236,8 @@ export function createMarineLife() {
       void main() {
         vec3 N = normalize(vNormal);
         vec3 V = normalize(cameraPosition - vWorldPos);
-        vec3 H = normalize(uSunDir + V);
+        vec3 sunDir = getUnderSunDir();
+        vec3 H = normalize(sunDir + V);
 
         float ndv = max(dot(N, V), 0.0);
         float rim = pow(1.0 - ndv, 1.9);

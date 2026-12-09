@@ -2,19 +2,19 @@ import * as THREE from 'three';
 import { SEABED_SCAN_URIS } from './seabedTextures.js';
 
 // =========================================================================
-// SUNLIT KELP FOREST — V20 SHARED DAY SKY, OPEN OCEAN & SEAGRASS TURF
+// SUNLIT KELP FOREST — V22 SHARED DAY SKY, DEEP NERITIC OPTICS & SEAGRASS
 // =========================================================================
 
 export const SURFACE_Y = 12.2;
-export const DEFAULT_EXPOSURE = 1.06;
+export const DEFAULT_EXPOSURE = 1.02;
 
 export const SUN_DIRECTION = new THREE.Vector3(0.06, 0.94, -0.34).normalize();
 
-export const WATER_FOG_COLOR    = new THREE.Color('#1a899e');
-export const WATER_DEEP_COLOR   = new THREE.Color('#093d54');
-export const WATER_ZENITH_COLOR = new THREE.Color('#4ccae0');
+export const WATER_FOG_COLOR    = new THREE.Color('#074258');
+export const WATER_DEEP_COLOR   = new THREE.Color('#02182b');
+export const WATER_ZENITH_COLOR = new THREE.Color('#187fa0');
 
-export const BEER_LAMBERT_SIGMA = new THREE.Vector3(0.095, 0.030, 0.028);
+export const BEER_LAMBERT_SIGMA = new THREE.Vector3(0.105, 0.036, 0.030);
 
 function createDummyGi3D(r, g, b, a) {
   const tex = new THREE.Data3DTexture(new Uint8Array([r, g, b, a]), 1, 1, 1);
@@ -65,7 +65,6 @@ export function getCorridorCenterX(z) {
   return Math.sin(z * 0.055 + 0.35) * 0.75 + Math.cos(z * 0.028) * 0.25;
 }
 
-// Deterministic CPU mirror of GLSL evalSeagrassPatchMask(xz) so 3D grass spawns ONLY on green turf patches!
 function jsHash2(x, z) {
   const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453123;
   return s - Math.floor(s);
@@ -124,6 +123,19 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
     float sunTrans;
   };
 
+  // Exact Snell-refracted underwater sun direction (Air n=1.0 -> Seawater n=1.333)
+  vec3 getUnderSunDir() {
+    vec3 sunDown = refract(-normalize(uSunDir), vec3(0.0, 1.0, 0.0), 1.0 / 1.333);
+    return normalize(-sunDown);
+  }
+
+  // Physical Beer-Lambert depth-attenuated downwelling sunlight from sea surface (y = 12.2)
+  vec3 evalBeerSun(float worldY) {
+    float depth = max(0.0, 12.2 - worldY);
+    vec3 surfSun = vec3(1.22, 1.08, 0.88);
+    return surfSun * exp(-uSigma * depth * 0.54);
+  }
+
   BakedGISample sampleBakedGI(vec3 worldPos, vec3 N) {
     vec3 uvw = clamp(
       (worldPos - vec3(-24.0, 0.0, -44.0)) / vec3(48.0, 12.2, 58.0),
@@ -167,7 +179,7 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
     return v;
   }
 
-  // Zero-noise Rayleigh + Mie sky gradient (used for horizon fog & fast chromatic dispersion)
+  // Zero-noise Rayleigh + Mie sky gradient (preserved untouched!)
   vec3 evalSkyGradient(vec3 airDir, bool includeSunDisc) {
     vec3 d = normalize(airDir);
     float elev = clamp(d.y, 0.0, 1.0);
@@ -194,7 +206,7 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
     return sky * uSunIntensity;
   }
 
-  // Ultra-fast 2-tap velvety soft sky+cloud reflection for ocean surface (31x faster on mobile GPU!)
+  // Ultra-fast 2-tap velvety soft sky+cloud reflection for ocean surface
   vec3 evalSkyReflection(vec3 airDir) {
     vec3 d = normalize(airDir);
     float elev = clamp(d.y, 0.0, 1.0);
@@ -211,7 +223,7 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
     return sky;
   }
 
-  // Unified 360-degree sunlit coastal open-ocean day sky (artifact-free matched-basis trig-free clouds)
+  // Unified 360-degree sunlit coastal open-ocean day sky
   vec3 evalCoastalDaySky(vec3 airDir, bool includeSunDisc) {
     vec3 d = normalize(airDir);
     float elev = clamp(d.y, 0.0, 1.0);
@@ -223,7 +235,6 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
       const mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
       vec2 cloudUv = d.xz / (elev + 0.23) * 0.34 + vec2(uTime * 0.005, -uTime * 0.0025);
 
-      // Macro envelope first -> skip high-octave & sun-shadow taps on clear sky pixels (2.2x faster on Adreno 506, 1:1 identical look!)
       float macro = sgNoise2(cloudUv * 0.42 + vec2(1.4, -2.6));
       float macroGain = 0.68 + 0.52 * macro;
       vec2 warp = vec2(
@@ -262,11 +273,9 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
         }
       }
 
-      // Smooth horizon aerial perspective fade dissolves distant clouds cleanly into marine mist
       float horizFade = smoothstep(0.012, 0.16, elev);
       sky = mix(sky, cumCol * uSunIntensity, cumDens * 0.82 * horizFade);
 
-      // Delicate high-altitude wispy cirrus streaks (2-octave rotated, zero blocky blobs)
       vec2 cirUv = d.xz / (elev + 0.30) * vec2(0.32, 0.92) + vec2(uTime * 0.0025, 0.0);
       float cirF = 0.65 * sgNoise2(cirUv) + 0.35 * sgNoise2(rot * cirUv * 2.15 + vec2(3.1, -1.4));
       float cir = smoothstep(0.56, 0.82, cirF) * smoothstep(0.08, 0.30, elev);
@@ -281,7 +290,6 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
     return sky;
   }
 
-  // Exact shared seagrass patch mask (identical on seabed floor & CPU grass spawner!)
   float evalSeagrassPatchMask(vec2 xz) {
     float cx = sin(xz.y * 0.055 + 0.35) * 0.75 + cos(xz.y * 0.028) * 0.25;
     float distFromPath = abs(xz.x - cx);
@@ -293,14 +301,13 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
     return clamp(max(flankBias * smoothstep(0.30, 0.56, patchN), edgePatch), 0.0, 1.0);
   }
 
-  // Meadow-Lake-Threejs 1:1 SHARED GREEN TURF ALBEDO (identical on seabed floor AND 3D grass root h=0!)
   vec3 evalSharedSeagrassTurfAlbedo(vec2 xz) {
     float m1 = sgNoise2(xz * 0.18 + vec2(1.4, 5.2));
     float m2 = sgNoise2(xz * 0.48 + vec2(-3.1, 2.7));
     float mField = m1 * 0.62 + m2 * 0.38;
-    vec3 deepMoss  = vec3(0.055, 0.105, 0.045);
-    vec3 midOlive  = vec3(0.105, 0.185, 0.068);
-    vec3 sunOlive  = vec3(0.175, 0.265, 0.095);
+    vec3 deepMoss  = vec3(0.045, 0.095, 0.038);
+    vec3 midOlive  = vec3(0.095, 0.175, 0.060);
+    vec3 sunOlive  = vec3(0.165, 0.255, 0.085);
     vec3 col = mix(deepMoss, midOlive, smoothstep(0.20, 0.58, mField));
     col = mix(col, sunOlive, smoothstep(0.56, 0.86, mField) * 0.65);
     return col;
@@ -308,52 +315,57 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
 
   vec3 getWaterVolumeColor(vec3 rayDir) {
     float elev = clamp(rayDir.y * 0.5 + 0.5, 0.0, 1.0);
-    float centerGlow = pow(max(0.0, -rayDir.z), 1.8) * smoothstep(-0.22, 0.52, rayDir.y);
-    float sideDepth = smoothstep(0.20, 0.88, abs(rayDir.x));
-    vec3 baseCol = mix(uDeepColor, uFogColor, smoothstep(0.18, 0.68, elev));
-    baseCol = mix(baseCol, uZenithColor * 1.04, smoothstep(0.56, 0.94, elev) * 0.48 + centerGlow * 0.48);
-    baseCol *= (1.0 - sideDepth * 0.30);
+    float centerGlow = pow(max(0.0, -rayDir.z), 2.0) * smoothstep(-0.18, 0.55, rayDir.y);
+    float sideDepth = smoothstep(0.18, 0.86, abs(rayDir.x));
+    vec3 baseCol = mix(uDeepColor, uFogColor, smoothstep(0.16, 0.68, elev));
+    baseCol = mix(baseCol, uZenithColor * 1.06, smoothstep(0.54, 0.94, elev) * 0.50 + centerGlow * 0.42);
+    baseCol *= (1.0 - sideDepth * 0.36);
     return baseCol * uSunIntensity;
   }
 
-  // Smooth organic domain-warped wave-interference caustics (ZERO sharp corners!)
+  // Snell-projected, depth-focused sharp cellular wave-interference caustics aligned 1:1 with godrays!
   float sampleOrganicCaustics(vec3 worldPos, float t) {
-    vec2 p = worldPos.xz * 0.58;
+    vec3 sunUp = getUnderSunDir();
+    float depth = max(0.0, 12.2 - worldPos.y);
+    vec2 projXZ = worldPos.xz + sunUp.xz * (depth / max(0.35, sunUp.y));
+    vec2 p = projXZ * 0.68;
     vec2 warp = vec2(
-      sin(p.y * 1.35 + t * 0.65) + 0.5 * cos(p.x * 1.85 - t * 0.48),
-      cos(p.x * 1.42 - t * 0.58) + 0.5 * sin(p.y * 1.75 + t * 0.52)
+      sin(p.y * 1.45 + t * 0.65) + 0.55 * cos(p.x * 1.95 - t * 0.48),
+      cos(p.x * 1.52 - t * 0.58) + 0.55 * sin(p.y * 1.85 + t * 0.52)
     );
-    vec2 q1 = p + warp * 0.46 + vec2(t * 0.14, t * 0.09);
-    vec2 q2 = p * 1.38 - warp * 0.38 + vec2(-t * 0.11, t * 0.13);
+    vec2 q1 = p + warp * 0.44 + vec2(t * 0.14, t * 0.09);
+    vec2 q2 = p * 1.48 - warp * 0.36 + vec2(-t * 0.11, t * 0.13);
 
-    float w1 = sin(q1.x * 2.1 + sin(q1.y * 1.9)) * cos(q1.y * 2.3 - cos(q1.x * 1.7));
-    float w2 = sin(q2.x * 2.4 - cos(q2.y * 2.0)) * cos(q2.y * 2.1 + sin(q2.x * 1.8));
-    float ridge1 = pow(clamp(1.0 - abs(w1), 0.0, 1.0), 3.6);
-    float ridge2 = pow(clamp(1.0 - abs(w2), 0.0, 1.0), 3.6);
-    return (ridge1 * 0.55 + ridge2 * 0.45) * uCausticStr;
+    // Dual-layer interlaced bright caustic webs (crisp filaments + bright nodal intersections)
+    float w1 = sin(q1.x * 2.25 + sin(q1.y * 2.05)) * cos(q1.y * 2.35 - cos(q1.x * 1.85));
+    float w2 = sin(q2.x * 2.55 - cos(q2.y * 2.15)) * cos(q2.y * 2.25 + sin(q2.x * 1.95));
+    float sharp = mix(6.8, 4.4, smoothstep(2.0, 12.0, depth));
+    float r1 = pow(clamp(1.0 - abs(w1), 0.0, 1.0), sharp);
+    float r2 = pow(clamp(1.0 - abs(w2), 0.0, 1.0), sharp);
+    float nodes = pow(clamp(1.0 - abs(w1 + w2) * 0.5, 0.0, 1.0), sharp * 1.35) * 0.65;
+    float focusEnv = smoothstep(0.25, 1.6, depth) * mix(1.0, 0.84, smoothstep(5.5, 12.5, depth));
+    return (r1 * 0.52 + r2 * 0.48 + nodes) * focusEnv * uCausticStr;
   }
 
-  // Unified continuous single-pass air+water Beer-Lambert attenuation (ZERO camera-height triggers!)
+  // Unified continuous single-pass air+water Beer-Lambert attenuation (crystalline foreground, deep oceanic teal!)
   vec3 applyUnderwaterFog(vec3 color, vec3 worldPos, vec3 camPos) {
     vec3 toFrag = worldPos - camPos;
     float dist = length(toFrag);
     vec3 rayDir = toFrag / max(dist, 0.0001);
 
-    // Exact analytical fraction of the view ray lying beneath the water plane y = 12.2
     float subFrac = clamp((12.2 - worldPos.y) / max(0.05, max(camPos.y, 12.2) - worldPos.y), 0.0, 1.0);
     float subDist = dist * subFrac;
     float airMix  = smoothstep(0.0, 0.28, 1.0 - subFrac);
 
-    // Continuous Beer-Lambert transmission & scatter along the true submerged path length
-    float dEff = mix(max(0.0, subDist - 4.4), subDist, airMix);
+    float dEff = mix(max(0.0, subDist - 6.2), subDist, airMix);
     vec3 trans = exp(-uSigma * dEff * mix(0.86, 1.35, airMix));
     vec3 underScatter = getWaterVolumeColor(rayDir);
-    vec3 airViewScatter = mix(vec3(0.018, 0.14, 0.19), vec3(0.04, 0.28, 0.30), exp(-subDist * 0.10)) * uSunIntensity;
+    vec3 airViewScatter = mix(vec3(0.006, 0.055, 0.095), vec3(0.015, 0.14, 0.19), exp(-subDist * 0.10)) * uSunIntensity;
     vec3 scatter = mix(underScatter, airViewScatter, airMix);
 
-    float fogAmt = 1.0 - exp(-dEff * mix(0.036, 0.11, airMix));
-    vec3 attenuated = color * mix(vec3(1.0), trans, mix(0.76, 1.0, airMix));
-    return mix(attenuated, scatter, clamp(fogAmt, 0.0, 0.95));
+    float fogAmt = 1.0 - exp(-dEff * mix(0.026, 0.11, airMix));
+    vec3 attenuated = color * mix(vec3(1.0), trans, mix(0.78, 1.0, airMix));
+    return mix(attenuated, scatter, clamp(fogAmt, 0.0, 0.94));
   }
 `;
 
