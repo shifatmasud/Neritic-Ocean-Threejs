@@ -75,15 +75,15 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null) {
 
   // 2. VAST 620m OPEN OCEAN SURFACE — REAL NOAA 46060 3-CASCADE 2D FFT
   const OCEAN_SIZE = 620.0;
-  const surfGeo = new THREE.PlaneGeometry(OCEAN_SIZE, OCEAN_SIZE, 78, 78);
+  const surfGeo = new THREE.PlaneGeometry(OCEAN_SIZE, OCEAN_SIZE, 96, 96);
   surfGeo.rotateX(-Math.PI * 0.5); // Face UP (+Y) by default; DoubleSide handles below-water view cleanly
   const pos = surfGeo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const nx = pos.getX(i) / (OCEAN_SIZE * 0.5);
     const nz = pos.getZ(i) / (OCEAN_SIZE * 0.5);
-    // Non-linear grid concentrates dense 3D trochoidal swells near the viewer while stretching 310m to horizon!
-    const x = Math.sign(nx) * Math.pow(Math.abs(nx), 1.85) * (OCEAN_SIZE * 0.5);
-    const z = Math.sign(nz) * Math.pow(Math.abs(nz), 1.85) * (OCEAN_SIZE * 0.5) - 18.0;
+    // Non-linear grid concentrates dense real 3D trochoidal swells near the viewer while stretching 310m to horizon!
+    const x = Math.sign(nx) * Math.pow(Math.abs(nx), 2.05) * (OCEAN_SIZE * 0.5);
+    const z = Math.sign(nz) * Math.pow(Math.abs(nz), 2.05) * (OCEAN_SIZE * 0.5) - 14.0;
     pos.setX(i, x);
     pos.setY(i, SURFACE_Y);
     pos.setZ(i, z);
@@ -116,22 +116,22 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null) {
       out vec4 vReflClip;
       out float vWaveH;
 
-      // Exact 3D Trochoidal/Choppy Swell Displacement from Arctic-Sea-Threejs!
+      // Pure 3D Trochoidal/Choppy Swell Vertex Displacement (ZERO fake normal-map textures!)
       vec3 evalTrochoidalVertex(vec2 xz, float hScale, float medW) {
         vec3 w = sampleNoaaFftOcean(xz, medW);
-        float dy = w.x * 1.15 * hScale;
-        vec2 dHoriz = -w.yz * 0.80 * hScale;
+        float dy = w.x * 1.58 * hScale;
+        vec2 dHoriz = -w.yz * 1.12 * hScale;
         return vec3(xz.x + dHoriz.x, dy, xz.y + dHoriz.y);
       }
 
       void main() {
         vec3 p = position;
         float distCam = length(p.xz - cameraPosition.xz);
-        float hFade = (1.0 - smoothstep(55.0, 210.0, distCam)) * clamp(uCurrentStr, 0.3, 1.8);
-        float medW = 1.0 - smoothstep(32.0, 125.0, distCam);
+        float hFade = (1.0 - smoothstep(62.0, 225.0, distCam)) * clamp(uCurrentStr, 0.3, 1.8);
+        float medW = 1.0 - smoothstep(38.0, 138.0, distCam);
 
         vec3 d0 = evalTrochoidalVertex(p.xz, hFade, medW);
-        float eps = 0.55;
+        float eps = 0.42;
         vec3 dx = evalTrochoidalVertex(p.xz + vec2(eps, 0.0), hFade, medW);
         vec3 dz = evalTrochoidalVertex(p.xz + vec2(0.0, eps), hFade, medW);
 
@@ -184,76 +184,77 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null) {
         vec3 V = -rayDir;
 
         // =====================================================================
-        // PATH A: ABOVE-WATER OPEN OCEAN (PHYSICAL SKY REFL, SSS, GLITTER, FOAM)
+        // PATH A: ABOVE-WATER CARIBBEAN OPEN OCEAN (100% REAL VERTEX GEOMETRY!)
+        // Zero fake normal maps, zero fake painted albedo/foam textures!
         // =====================================================================
         if (cameraPosition.y >= uSurfaceY - 0.02) {
-          // 1. Multi-scale NOAA 46060 FFT slopes + crisp wind-driven capillary wavelets
-          float detailFade = 1.0 - smoothstep(45.0, 240.0, dist);
-          float medWN      = 1.0 - smoothstep(32.0, 140.0, dist);
-          vec2 fftXZ       = vWorldPos.xz * 1.25;
-          vec3 wMain       = sampleNoaaFftOcean(fftXZ, medWN);
-          vec3 wCap1       = sampleNoaaFftOcean(fftXZ * 3.10 + vec2(uTime * 0.28, -uTime * 0.20), 1.0) * 0.38;
-          vec3 wCap2       = sampleNoaaFftOcean(fftXZ * 7.40 + vec2(-uTime * 0.38, uTime * 0.26), 0.6) * 0.22;
-          float capFade    = 1.0 - smoothstep(18.0, 110.0, dist);
-          vec2 totalSlope  = (wMain.yz * 1.85 + (wCap1.yz * 1.55 + wCap2.yz * 1.25) * capFade) * detailFade;
+          // 1. Pure 3D Trochoidal Vertex Normal + continuous derivative of the EXACT same vertex FFT field
+          //    (Arctic-Sea-Threejs pattern: zero fake normal-map textures, buttery-smooth zero-facet liquid swells!)
+          float distFade = 1.0 - smoothstep(62.0, 225.0, dist);
+          float medWN    = 1.0 - smoothstep(38.0, 138.0, dist);
+          vec3 wCont     = sampleNoaaFftOcean(vWorldPos.xz, medWN);
+          vec3 contN     = normalize(vec3(-wCont.y * 1.48 * distFade, 1.0, -wCont.z * 1.48 * distFade));
+          vec3 geoN      = normalize(vGeoNormal);
+          if (geoN.y < 0.0) geoN = -geoN;
+          vec3 N         = normalize(mix(geoN, contN, 0.68));
 
-          vec3 fftN = normalize(vec3(-totalSlope.x, 1.0, -totalSlope.y));
-          vec3 N = normalize(mix(normalize(vGeoNormal), fftN, 0.86));
-
-          // 2. Air -> Seawater Schlick Fresnel (n = 1.333 -> F0 = 0.02)
+          // 2. Physical Air -> Seawater Schlick Fresnel (n = 1.333 -> F0 = 0.02)
           float NdotV = max(dot(N, V), 0.001);
-          float F = clamp(0.02 + 0.98 * pow(1.0 - NdotV, 4.8), 0.02, 1.0);
+          float F = clamp(0.02 + 0.98 * pow(1.0 - NdotV, 5.0), 0.02, 1.0);
 
-          // 3. Soft, liquid-blurred reflection of the coastal day sky & clouds (Arctic-Sea soft lobe)
-          vec3 Nsoft = normalize(mix(vec3(0.0, 1.0, 0.0), N, 0.56));
+          // 3. Soft, liquid-blurred sky & cloud reflection (Arctic-Sea soft lobe + highlight shoulder)
+          vec3 Nsoft = normalize(mix(vec3(0.0, 1.0, 0.0), N, 0.58));
           vec3 reflDirSharp = reflect(-V, N);
           reflDirSharp.y = max(reflDirSharp.y, 0.015);
           vec3 reflDirSoft = reflect(-V, Nsoft);
-          reflDirSoft.y = max(reflDirSoft.y, 0.025);
-          vec3 reflDirUp = normalize(reflDirSoft + vec3(0.0, 0.075, 0.0));
-          vec3 skyRefl = evalCoastalDaySky(reflDirSoft, false) * 0.48
-                       + evalCoastalDaySky(reflDirSharp, false) * 0.28
+          reflDirSoft.y = max(reflDirSoft.y, 0.028);
+          vec3 reflDirUp = normalize(reflDirSoft + vec3(0.0, 0.08, 0.0));
+          vec3 skyRefl = evalCoastalDaySky(reflDirSoft, false) * 0.50
+                       + evalCoastalDaySky(reflDirSharp, false) * 0.26
                        + evalCoastalDaySky(reflDirUp, false) * 0.24;
-          // Soft highlight shoulder so reflected clouds blend velvet-smoothly without harsh white blotches
-          skyRefl = skyRefl / (vec3(1.0) + skyRefl * 0.26);
+          skyRefl = skyRefl / (vec3(1.0) + skyRefl * 0.30);
 
-          // 4. Rich sapphire-teal open ocean body + sunlit turquoise neritic swells + backlit crest SSS
-          float depthGrad = smoothstep(0.06, 0.68, NdotV);
-          vec3 deepOcean   = vec3(0.006, 0.058, 0.155);
-          vec3 shallowTurq = vec3(0.018, 0.210, 0.275);
-          vec3 waterBody = mix(deepOcean, shallowTurq, depthGrad * 0.68) * (0.58 + 0.42 * max(dot(N, uSunDir), 0.0)) * uSunIntensity;
+          // 4. Radiant Caribbean Turquoise-Aqua Water Volume (deep jewel troughs -> luminous turquoise swells)
+          float viewDepth = smoothstep(0.04, 0.72, NdotV);
+          float sunPen    = 0.58 + 0.42 * max(dot(N, uSunDir), 0.0);
+          float waveElev  = mix(vWaveH, wCont.x * 1.58 * distFade, 0.60);
+          vec3 deepCaribbean  = vec3(0.003, 0.115, 0.275); // Deep pelagic Caribbean sapphire-teal in troughs
+          vec3 midTurquoise   = vec3(0.008, 0.410, 0.505); // Radiant Caribbean turquoise-aqua
+          vec3 crystalAqua    = vec3(0.028, 0.635, 0.665); // Sun-drenched crystal aquamarine
+          vec3 waterBody = mix(deepCaribbean, midTurquoise, smoothstep(0.02, 0.46, viewDepth));
+          waterBody = mix(waterBody, crystalAqua, smoothstep(0.30, 0.86, viewDepth) * 0.60);
+          // Natural trough-to-crest depth absorption contrast (darker deep troughs, brighter thin crests)
+          waterBody *= mix(0.76, 1.18, smoothstep(-0.45, 0.42, waveElev)) * sunPen * uSunIntensity;
 
-          // Backlit emerald-turquoise SSS glowing through raised wave crests
-          vec3 sssVec = normalize(uSunDir + N * 0.42);
-          float backGlow = pow(clamp(dot(V, -sssVec), 0.0, 1.0), 2.4);
-          float crestH = smoothstep(-0.06, 0.50, vWaveH + wMain.x * 0.35);
-          vec3 waveSSS = vec3(0.025, 0.44, 0.42) * (crestH * (0.24 + 0.92 * backGlow)) * uSunIntensity;
+          // 5. Luminous Backlit Wave-Face SSS (glows through raised, sun-transmitting 3D vertex wave faces!)
+          float waveCrest = smoothstep(-0.12, 0.52, waveElev);
+          float faceSlope = clamp(1.0 - N.y, 0.0, 1.0);
+          vec3 sssLightDir = normalize(uSunDir + N * 0.44);
+          float backScatter = pow(clamp(dot(V, -sssLightDir), 0.0, 1.0), 1.9);
+          float faceTrans   = pow(clamp(dot(N, uSunDir) * 0.5 + 0.5, 0.0, 1.0), 1.35) * (0.45 + 0.55 * (1.0 - NdotV));
+          vec3 sssAqua   = vec3(0.015, 0.78, 0.72);
+          vec3 sssApex   = vec3(0.09, 0.94, 0.84);
+          float sssAmt   = (waveCrest * (0.44 * faceTrans + 1.40 * backScatter) + faceSlope * waveCrest * 0.62) * distFade;
+          vec3 waveSSS   = mix(sssAqua, sssApex, pow(waveCrest, 1.7)) * sssAmt * uSunIntensity;
           waterBody += waveSSS;
 
-          // 5. Dual-lobe crisp solar glitter path dancing across the FFT wavelets
+          // 6. Clean physical solar specular gleam off real 3D wave facets
           vec3 H = normalize(uSunDir + V);
           float NdotH = max(dot(N, H), 0.0);
-          float glitterTight = pow(NdotH, 420.0) * 4.6 * (0.35 + 0.65 * detailFade);
-          float glitterBroad = pow(NdotH, 48.0) * 0.38;
-          vec3 sunSparkle = vec3(1.20, 1.12, 0.94) * (glitterTight + glitterBroad) * uSunIntensity;
+          float specTight = pow(NdotH, 360.0) * 3.8 * (0.35 + 0.65 * distFade);
+          float specBroad = pow(NdotH, 42.0) * 0.30;
+          vec3 sunGleam = vec3(1.18, 1.12, 0.96) * (specTight + specBroad) * uSunIntensity;
 
-          // 6. Delicate lacy whitecap micro-foam wisps on steepest choppy swells
-          float slopeMag = length(totalSlope);
-          float foamNoise = sgNoise2(vWorldPos.xz * 2.6 + vec2(uTime * 0.16, -uTime * 0.12)) * 0.62
-                          + sgNoise2(vWorldPos.xz * 6.8 - vec2(uTime * 0.24, uTime * 0.20)) * 0.38;
-          float crestFoam = smoothstep(0.42, 0.82, vWaveH * 0.85 + slopeMag * 0.78)
-                          * smoothstep(0.44, 0.76, foamNoise) * capFade * 0.62;
+          // Balanced Fresnel keeps radiant Caribbean turquoise & backlit SSS luminous even at mid-grazing angles
+          vec3 surfCol = mix(waterBody, skyRefl, clamp(F * 0.78, 0.02, 0.86)) + sunGleam;
 
-          vec3 surfCol = mix(waterBody, skyRefl, F * 0.84) + sunSparkle;
-          surfCol = mix(surfCol, vec3(0.92, 0.96, 1.00) * uSunIntensity, crestFoam);
-
-          // 7. Crisp far-horizon marine aerial perspective (preserves rich ocean blue out to 140m+!)
-          float horizFog = 1.0 - exp(-max(0.0, dist - 115.0) * 0.0055);
+          // 7. Crisp far-horizon marine aerial perspective (preserves radiant Caribbean color out to 130m+)
+          float horizFog = 1.0 - exp(-max(0.0, dist - 120.0) * 0.0052);
           vec3 horizSky = evalCoastalDaySky(normalize(vec3(rayDir.x, max(0.006, rayDir.y + 0.014), rayDir.z)), false);
-          surfCol = mix(surfCol, horizSky, clamp(horizFog, 0.0, 0.96));
+          surfCol = mix(surfCol, horizSky, clamp(horizFog, 0.0, 0.95));
 
           // Translucent overhead glimpse into the sunlit golden kelp canopy below when looking steeply down
-          float alpha = clamp(mix(0.72, 1.0, clamp(F * 1.45 + smoothstep(14.0, 52.0, dist) + crestFoam, 0.0, 1.0)), 0.72, 1.0);
+          float alpha = clamp(mix(0.70, 1.0, clamp(F * 1.40 + smoothstep(16.0, 56.0, dist), 0.0, 1.0)), 0.70, 1.0);
           fragColor = vec4(surfCol, alpha);
           return;
         }
@@ -261,16 +262,15 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null) {
         // =====================================================================
         // PATH B: UNDERWATER VIEW FROM BELOW (TRUE SNELL SKY + PLANAR TIR)
         // =====================================================================
-        float hFadeN = 1.0 - smoothstep(42.0, 118.0, dist);
-        float medWN  = 1.0 - smoothstep(22.0, 82.0, dist);
-        vec2 fftXZ   = vWorldPos.xz * 1.40;
-        vec3 wMain   = sampleNoaaFftOcean(fftXZ, medWN);
-        vec3 wCap    = sampleNoaaFftOcean(fftXZ * 2.75 + vec2(7.3, -4.1), 1.0) * 0.36;
-        vec2 totalSlope = (wMain.yz * 1.95 + wCap.yz * 1.45) * hFadeN;
-
-        // Downward-facing liquid normal (N.y < 0)
-        vec3 fftN = normalize(vec3(totalSlope.x, -1.0, totalSlope.y));
-        vec3 N = normalize(mix(-normalize(vGeoNormal), fftN, 0.82));
+        // Pure 3D Vertex-Deformed Liquid Normal + exact same continuous vertex FFT derivative (zero polygon edges!)
+        float hFadeN = 1.0 - smoothstep(45.0, 125.0, dist);
+        float medWN  = 1.0 - smoothstep(28.0, 96.0, dist);
+        vec3 wCont   = sampleNoaaFftOcean(vWorldPos.xz, medWN);
+        vec2 totalSlope = wCont.yz * 1.55 * hFadeN;
+        vec3 contN   = normalize(vec3(totalSlope.x, -1.0, totalSlope.y));
+        vec3 geoN    = -normalize(vGeoNormal);
+        if (geoN.y > 0.0) geoN = -geoN;
+        vec3 N       = normalize(mix(geoN, contN, 0.72));
 
         // True physical Snell's law refraction with soft-feathered critical-angle edge (zero harsh sticker border!)
         float cosThetaI = max(dot(N, V), 0.0);

@@ -42,7 +42,7 @@ export function createSeabedAndRocks(stalks = []) {
   const rng = createRng(20261208);
 
   // 1. GRANULAR SUNLIT SANDY SEABED WITH SOFT ORGANIC DAPPLED CAUSTICS
-  const bedGeo = new THREE.PlaneGeometry(84, 104, 80, 90);
+  const bedGeo = new THREE.PlaneGeometry(84, 104, 64, 72);
   bedGeo.rotateX(-Math.PI * 0.5);
   bedGeo.translate(0, 0, -34);
 
