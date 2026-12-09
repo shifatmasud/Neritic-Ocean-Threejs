@@ -123,8 +123,23 @@ function initKelpForestScene() {
   const fftOcean = new NoaaFFTOcean(64, 92.0);
   fftOcean.update(0.0);
 
+  // Lightweight real planar underwater reflection target (320x180 HalfFloat, layer 1 selective)
+  const reflW = isMobileDev ? 240 : 320;
+  const reflH = isMobileDev ? 135 : 180;
+  const reflectRT = new THREE.WebGLRenderTarget(reflW, reflH, {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    type: THREE.HalfFloatType,
+  });
+  const reflCam = new THREE.PerspectiveCamera(camera.fov, camera.aspect, camera.near, camera.far);
+  reflCam.layers.set(1);
+  const _camDir = new THREE.Vector3();
+  const _reflLook = new THREE.Vector3();
+  const _reflMat = new THREE.Matrix4();
+  let reflDirty = true;
+
   // Build underwater kelp forest modules
-  const waterAndRays = createWaterSurfaceAndRays(fftOcean);
+  const waterAndRays = createWaterSurfaceAndRays(fftOcean, reflectRT.texture);
   scene.add(waterAndRays.group);
 
   const giantKelp = createGiantKelpForest();
@@ -228,6 +243,7 @@ function initKelpForestScene() {
   function setCameraPreset(key, instant = false) {
     const p = CAMERA_PRESETS[key];
     if (!p) return;
+    reflDirty = true;
     if (instant) {
       camAnim = null;
       camera.position.set(...p.pos);
@@ -429,6 +445,32 @@ function initKelpForestScene() {
       if (camAnim.t >= 1.0) camAnim = null;
     }
     controls.update();
+
+    // Update real planar underwater reflection (mirrors camera across y = SURFACE_Y; 2-frame cadence)
+    if (camera.position.y < SURFACE_Y - 0.15 && (reflDirty || (frameCount % 2 === 0))) {
+      reflDirty = false;
+      camera.updateMatrixWorld();
+      camera.getWorldDirection(_camDir);
+      reflCam.fov = camera.fov;
+      reflCam.aspect = camera.aspect;
+      reflCam.near = camera.near;
+      reflCam.far = camera.far;
+      reflCam.position.set(camera.position.x, 2.0 * SURFACE_Y - camera.position.y, camera.position.z);
+      _reflLook.set(
+        reflCam.position.x + _camDir.x * 20.0,
+        reflCam.position.y - _camDir.y * 20.0,
+        reflCam.position.z + _camDir.z * 20.0
+      );
+      reflCam.up.set(0, 1, 0);
+      reflCam.lookAt(_reflLook);
+      reflCam.updateProjectionMatrix();
+      reflCam.updateMatrixWorld();
+      _reflMat.multiplyMatrices(reflCam.projectionMatrix, reflCam.matrixWorldInverse);
+      waterAndRays.surfMat.uniforms.uReflMatrix.value.copy(_reflMat);
+
+      renderer.setRenderTarget(reflectRT);
+      renderer.render(scene, reflCam);
+    }
 
     renderer.setRenderTarget(postRT);
     renderer.render(scene, camera);

@@ -138,6 +138,7 @@ export function createSeabedAndRocks(stalks = []) {
   const seabedMesh = new THREE.Mesh(bedGeo, seabedMat);
   seabedMesh.matrixAutoUpdate = false;
   seabedMesh.updateMatrix();
+  seabedMesh.layers.enable(1);
   group.add(seabedMesh);
 
   // 2. WEATHERED REEF BOULDERS & PEBBLES
@@ -273,6 +274,7 @@ export function createSeabedAndRocks(stalks = []) {
   if (boulderInst.instanceColor) boulderInst.instanceColor.needsUpdate = true;
   boulderInst.matrixAutoUpdate = false;
   boulderInst.updateMatrix();
+  boulderInst.layers.enable(1);
   group.add(boulderInst);
 
   // 3. DEEP GROUNDED CONTACT-AO SHADOWS UNDER BOULDERS & KELP HOLDFASTS

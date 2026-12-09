@@ -25,26 +25,26 @@ import {
 const NEAR_NODES = 22;
 const FAR_NODES = 16;
 const STEP = 1 / 60;
-const MOST_SPEED = 0.85;
+const MOST_SPEED = 0.52;
 
-// Smooth 3D underwater swell + gentle directional current (adapted from 17-kelp water.ts/stir.ts)
+// Smooth 3D underwater swell + subtle gentle current (graceful S-curve sway without over-bending)
 function flowAt(x, y, z, t, out, curStr, lag, pace) {
   const tt = t * pace + lag;
   const hNorm = Math.max(0, Math.min(1, y / SURFACE_Y));
-  const hFac = 0.35 + 0.85 * Math.pow(hNorm, 0.85);
-  // Multi-harmonic travelling underwater surge + depth-sheared S-curve bend!
-  const depthWave = Math.sin(hNorm * Math.PI * 1.85 - tt * 0.95);
-  const swellX = Math.sin(tt * 0.78 + z * 0.14 + x * 0.09 + hNorm * 2.2) * 0.48
-               + depthWave * 0.28
-               + Math.sin(tt * 1.38 - x * 0.18 + y * 0.24) * 0.16;
-  const swellZ = Math.cos(tt * 0.66 + x * 0.13 - z * 0.12 + hNorm * 1.8) * 0.34
-               + Math.cos(hNorm * Math.PI * 1.5 - tt * 0.82) * 0.20;
-  const swellY = Math.sin(tt * 0.92 + x * 0.18 + z * 0.16) * 0.08;
-  // Prevailing neritic current bends stipes gracefully into sweeping curves
-  const s = (0.45 + 0.75 * curStr) * hFac;
-  out[0] = (0.30 + swellX) * s;
+  const hFac = 0.28 + 0.72 * Math.pow(hNorm, 0.95);
+  // Subtle depth-sheared travelling surge for stately swaying curves
+  const depthWave = Math.sin(hNorm * Math.PI * 1.45 - tt * 0.72);
+  const swellX = Math.sin(tt * 0.62 + z * 0.14 + x * 0.09 + hNorm * 1.5) * 0.20
+               + depthWave * 0.11
+               + Math.sin(tt * 1.12 - x * 0.16 + y * 0.20) * 0.06;
+  const swellZ = Math.cos(tt * 0.54 + x * 0.13 - z * 0.12 + hNorm * 1.3) * 0.14
+               + Math.cos(hNorm * Math.PI * 1.25 - tt * 0.64) * 0.08;
+  const swellY = Math.sin(tt * 0.76 + x * 0.16 + z * 0.14) * 0.04;
+  // Subtle prevailing drift so stipes rise tall with a natural gentle lean
+  const s = (0.35 + 0.55 * curStr) * hFac;
+  out[0] = (0.09 + swellX) * s;
   out[1] = swellY * s;
-  out[2] = (-0.14 + swellZ) * s;
+  out[2] = (-0.04 + swellZ) * s;
 }
 
 class KelpChains {
@@ -368,10 +368,10 @@ function create17KelpMaterials() {
 
         vec3 axis = normalize(aAxis.xyz + vec3(0.0, 1e-4, 0.0));
         vec3 outward = normalize(aOut.xyz + vec3(1e-4, 0.0, 0.0));
-        vec3 startDir = normalize(axis * 0.48 + outward * 0.92);
-        vec3 carried = normalize(axis * 0.28 + outward * 0.42 + aFlow.xyz * 2.8 + vec3(0.0, -0.10, 0.0));
+        vec3 startDir = normalize(axis * 0.52 + outward * 0.88);
+        vec3 carried = normalize(axis * 0.40 + outward * 0.58 + aFlow.xyz * 1.35 + vec3(0.0, -0.06, 0.0));
 
-        vec3 P1 = startDir * (L * 0.42);
+        vec3 P1 = startDir * (L * 0.36);
         vec3 P2 = carried * L;
         float one = 1.0 - u;
         vec3 centre = P1 * (2.0 * one * u) + P2 * (u * u);
@@ -387,7 +387,7 @@ function create17KelpMaterials() {
         N = N * ct - across * st;
         across = turned;
 
-        float flutter = sin(uTime * 1.85 + phase - u * 5.8) * (L * 0.068) * (u * u);
+        float flutter = sin(uTime * 1.45 + phase - u * 5.2) * (L * 0.036) * (u * u);
         centre += N * flutter;
 
         // Exact 17-kelp lance-shaped width profile on a short stalk (smoothly attached at u=0!)
@@ -814,8 +814,8 @@ export function createGiantKelpForest() {
       specs.push({
         root: new THREE.Vector3(rx, ry, rz),
         length,
-        lift: 0.32 + rng() * 0.24,
-        lean: new THREE.Vector3(0.35 + (rng() - 0.5) * 0.55, 1.35, -0.15 + (rng() - 0.5) * 0.55),
+        lift: 0.72 + rng() * 0.28,
+        lean: new THREE.Vector3(0.10 + (rng() - 0.5) * 0.32, 1.70, -0.05 + (rng() - 0.5) * 0.32),
       });
     }
   }
@@ -834,8 +834,8 @@ export function createGiantKelpForest() {
     nearSpecs.push({
       root,
       length,
-      lift: 0.28 + rng() * 0.20,
-      lean: new THREE.Vector3((rng() - 0.5) * 0.6, 1.2, (rng() - 0.5) * 0.6),
+      lift: 0.58 + rng() * 0.24,
+      lean: new THREE.Vector3((rng() - 0.5) * 0.40, 1.45, (rng() - 0.5) * 0.40),
       parent: i * NEAR_NODES + node,
     });
   }
@@ -850,24 +850,25 @@ export function createGiantKelpForest() {
 
   const { stipeMat, bladeMat, floatMat, rootMat } = create17KelpMaterials();
 
-  const addMesh = (geo, mat) => {
+  const addMesh = (geo, mat, inRefl = true) => {
     const m = new THREE.Mesh(geo, mat);
     m.frustumCulled = false;
     m.matrixAutoUpdate = false;
     m.updateMatrix();
+    if (inRefl) m.layers.enable(1);
     group.add(m);
     return m;
   };
 
   addMesh(nearBuilt.tubeGeo,  stipeMat);
   addMesh(nearBuilt.leafGeo,  bladeMat);
-  addMesh(nearBuilt.floatGeo, floatMat);
+  addMesh(nearBuilt.floatGeo, floatMat, false);
   addMesh(farBuilt.tubeGeo,   stipeMat);
   addMesh(farBuilt.leafGeo,   bladeMat);
 
   // Branching 3D haptera holdfast mounds gripping the seabed under near hero plants
   const holdfastGeo = buildHoldfastGeometry(stalks, rng);
-  addMesh(holdfastGeo, rootMat);
+  addMesh(holdfastGeo, rootMat, false);
 
   function update(dt, curStr = 1.0) {
     nearChains.update(dt, curStr);

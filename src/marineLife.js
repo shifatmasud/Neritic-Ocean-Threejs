@@ -189,6 +189,7 @@ export function createMarineLife() {
   fishInst.frustumCulled = false;
   fishInst.matrixAutoUpdate = false;
   fishInst.updateMatrix();
+  fishInst.layers.enable(1);
   group.add(fishInst);
 
   // -----------------------------------------------------------------------
