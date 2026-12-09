@@ -216,8 +216,8 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
       vec2 cloudUv = d.xz / (elev + 0.19) * 0.34 + vec2(uTime * 0.006, -uTime * 0.003);
       float macro = sgNoise2(cloudUv * 0.48 + vec2(1.4, -2.6));
       float softF = sgNoise2(cloudUv * 1.25);
-      float cumDens = smoothstep(0.46, 0.78, softF * (0.72 + 0.46 * macro));
-      vec3 cumCol = mix(vec3(0.56, 0.70, 0.86), vec3(1.06, 1.05, 1.02), 0.62);
+      float cumDens = smoothstep(0.43, 0.75, softF * (0.76 + 0.48 * macro));
+      vec3 cumCol = mix(vec3(0.58, 0.74, 0.89), vec3(1.08, 1.06, 1.03), 0.66);
       float horizFade = smoothstep(0.015, 0.11, elev);
       sky = mix(sky, cumCol * uSunIntensity, cumDens * 0.72 * horizFade);
     }
