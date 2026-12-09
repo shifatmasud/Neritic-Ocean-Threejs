@@ -261,7 +261,7 @@ function initKelpForestScene() {
 
         vec3 sunUp = getUnderSunDir();
         float cosTheta = dot(rd, sunUp);
-        float phase = mix(0.28, 1.0, clamp(hgPhase(cosTheta, 0.60) * 1.50, 0.0, 1.0));
+        float phase = mix(0.38, 1.25, clamp(hgPhase(cosTheta, 0.68) * 1.85, 0.0, 1.0));
 
         const int STEPS = ${isMobileDev ? 14 : 20};
         const float MAX_MARCH = 32.0;
@@ -281,27 +281,28 @@ function initKelpForestScene() {
           float tUp = depthBelow / max(0.30, sunUp.y);
           vec2 surfXZ = p.xz + sunUp.xz * tUp;
 
-          // High-contrast sculpted cathedral sun shafts with crystal-clear deep water between beams!
-          vec3 w = sampleNoaaFftOcean(surfXZ, 0.35);
-          float s1 = sgNoise2(surfXZ * 0.32 + vec2(uTime * 0.08, -uTime * 0.05));
-          float s2 = sgNoise2(surfXZ * 0.64 - vec2(uTime * 0.06, uTime * 0.07));
-          float waveLens = smoothstep(0.54, 0.90, s1 * 0.58 + s2 * 0.42 + w.x * 0.48);
-          float shaftDensity = pow(waveLens, 3.20);
+          // High-contrast sculpted cathedral sun shafts sliced by wave lensing & kelp canopy!
+          vec3 w = sampleNoaaFftOcean(surfXZ, 0.45);
+          float s1 = sgNoise2(surfXZ * 0.46 + vec2(uTime * 0.09, -uTime * 0.06));
+          float s2 = sgNoise2(surfXZ * 1.05 - vec2(uTime * 0.07, uTime * 0.08));
+          float lensWave = s1 * 0.54 + s2 * 0.46 + w.x * 0.42;
+          float waveLens = smoothstep(0.50, 0.88, lensWave);
+          float shaftDensity = pow(waveLens, 2.70) + pow(smoothstep(0.70, 0.95, lensWave), 3.2) * 0.60;
 
           vec3 giUvw = clamp((p - vec3(-24.0, 0.0, -44.0)) / vec3(48.0, 12.2, 58.0), vec3(0.01), vec3(0.99));
           float canopyTrans = textureLod(tGiBot, giUvw, 0.0).a;
-          float shadowCarve = pow(smoothstep(0.26, 0.94, canopyTrans), 1.45);
+          float shadowCarve = pow(smoothstep(0.18, 0.90, canopyTrans), 1.25);
 
-          vec3 beamSpectrum = exp(-uSigma * depthBelow * 0.95);
-          float surfSoft = smoothstep(0.25, 1.80, depthBelow);
-          float viewExt = exp(-t * 0.058) * smoothstep(2.0, 5.8, t);
+          vec3 beamSpectrum = exp(-uSigma * depthBelow * 0.68);
+          float surfSoft = smoothstep(0.15, 1.35, depthBelow);
+          float viewExt = exp(-t * 0.046) * smoothstep(1.4, 4.4, t);
 
           accum += beamSpectrum * (shaftDensity * shadowCarve * surfSoft * viewExt * segDt);
         }
 
-        // Clean Caribbean turquoise-aqua volumetric scattering (zero milky-grey veil!)
-        vec3 rayCol = accum * phase * vec3(0.28, 0.94, 0.98) * 0.17 * uRayStrength * uSunIntensity;
-        rayCol = rayCol / (vec3(1.0) + rayCol * 0.45);
+        // Luminous sunlit Caribbean aqua-gold volumetric cathedral shafts
+        vec3 rayCol = accum * phase * vec3(0.46, 1.04, 1.02) * 0.27 * uRayStrength * uSunIntensity;
+        rayCol = rayCol / (vec3(1.0) + rayCol * 0.38);
         fragColor = vec4(rayCol, 1.0);
       }
     `,
@@ -348,16 +349,8 @@ function initKelpForestScene() {
       }
 
       void main() {
-        vec2 sampleUv = vUv;
-        float meniscusGlow = 0.0;
-        if (uWaterlineMix > 0.005) {
-          float waveBand = 0.50 + sin(vUv.x * 11.0 + uTime * 2.8) * 0.018 + cos(vUv.x * 23.0 - uTime * 3.4) * 0.008;
-          float dBand = abs(vUv.y - waveBand);
-          float bandMask = exp(-dBand * 52.0) * uWaterlineMix;
-          sampleUv.y = clamp(vUv.y + sin(vUv.x * 18.0 + uTime * 3.6) * 0.014 * bandMask, 0.001, 0.999);
-          meniscusGlow = bandMask * 0.14;
-        }
-        vec3 col = texture(tDiffuse, sampleUv).rgb + vec3(0.06, 0.24, 0.28) * meniscusGlow;
+        // Single-surface guarantee: zero fake 2D screen-space waterline band!
+        vec3 col = texture(tDiffuse, vUv).rgb;
 
         vec2 d = uTexelSize * 0.75;
         vec3 nw = texture(tDiffuse, vUv + vec2(-d.x, -d.y)).rgb;

@@ -97,18 +97,18 @@ export function createSeabedAndRocks(stalks = []) {
 
         // Dual-scale real AmbientCG Ground054 fine granular sand (ZERO blocky square pixels!)
         vec3 sandUltra = texture(tSandColor, vWorldPos.xz * 2.65).rgb;
-        vec3 warmSand   = vec3(0.84, 0.76, 0.56);
-        vec3 shadedBank = vec3(0.14, 0.20, 0.14);
+        vec3 warmSand   = vec3(0.95, 0.88, 0.68);
+        vec3 shadedBank = vec3(0.36, 0.46, 0.38);
 
         float cx = sin(vWorldPos.z * 0.055 + 0.35) * 0.75 + cos(vWorldPos.z * 0.028) * 0.25;
         float distFromPath = abs(vWorldPos.x - cx);
-        float bankMask = smoothstep(1.5, 4.8, distFromPath);
+        float bankMask = smoothstep(1.6, 5.4, distFromPath);
 
-        float canopyShadow = 1.0 - bankMask * 0.68;
-        float dapple = 0.68 + 0.32 * sin(vWorldPos.x * 0.92 + uTime * 0.25) * cos(vWorldPos.z * 0.68 - uTime * 0.20);
+        float canopyShadow = 1.0 - bankMask * 0.44;
+        float dapple = 0.74 + 0.26 * sin(vWorldPos.x * 0.92 + uTime * 0.25) * cos(vWorldPos.z * 0.68 - uTime * 0.20);
 
         vec3 grainMix = mix(mix(sandFine, sandMid, 0.30), sandUltra, 0.42);
-        vec3 sandAlbedo = mix(warmSand, shadedBank, bankMask * 0.42) * (0.38 + 0.84 * grainMix);
+        vec3 sandAlbedo = mix(warmSand, shadedBank, bankMask * 0.34) * (0.44 + 0.78 * grainMix);
 
         // Meadow-Lake-Threejs 1:1 seamless textured mossy-green floor under every 3D seagrass patch!
         float grassPatch = evalSeagrassPatchMask(vWorldPos.xz);
@@ -128,10 +128,10 @@ export function createSeabedAndRocks(stalks = []) {
         vec3 sunLight = sunCol * (0.06 + 0.84 * NdotL) * mix(canopyShadow, gi.sunTrans, 0.45) * dapple * uSunIntensity;
         vec3 bakedIndirect = gi.indirect * 0.44;
 
-        // Sun-projected sharp cellular sunlight caustics dancing across the sunlit sand corridor!
-        float caust = sampleOrganicCaustics(vWorldPos, uTime);
-        float caustFade = exp(-max(0.0, -vWorldPos.z - 2.0) * 0.028);
-        vec3 causticLight = sunCol * vec3(1.12, 1.16, 1.02) * caust * (0.22 + 0.96 * (1.0 - bankMask)) * giSun * caustFade * 1.85 * uSunIntensity;
+        // Sun-projected razor-sharp chromatic caustics dancing across coral sand & banks!
+        vec3 caustRGB = sampleChromaticCaustics(vWorldPos, uTime);
+        float caustFade = exp(-max(0.0, -vWorldPos.z - 2.0) * 0.024);
+        vec3 causticLight = sunCol * caustRGB * (0.34 + 0.84 * (1.0 - bankMask)) * giSun * caustFade * 1.75 * uSunIntensity;
 
         vec3 lit = albedo * (sunLight * mix(1.0, gi.ao, 0.65) + bakedIndirect + causticLight * mix(1.0, gi.ao, 0.55));
         fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
@@ -200,27 +200,27 @@ export function createSeabedAndRocks(stalks = []) {
         vec3 sunCol = evalBeerSun(vWorldPos.y);
 
         float lum = dot(scanCol, vec3(0.333));
-        vec3 rockBase = mix(vec3(0.08, 0.11, 0.13), vec3(0.38, 0.43, 0.46), smoothstep(0.14, 0.82, lum)) * vInstTint;
-        float topMask = smoothstep(0.32, 0.86, N.y);
-        vec3 mossDust = mix(vec3(0.18, 0.26, 0.12), vec3(0.40, 0.38, 0.26), smoothstep(0.55, 0.85, lum));
-        vec3 albedo = mix(rockBase, mossDust, topMask * 0.16);
+        vec3 rockBase = mix(vec3(0.18, 0.22, 0.24), vec3(0.54, 0.56, 0.54), smoothstep(0.14, 0.82, lum)) * vInstTint;
+        float topMask = smoothstep(0.18, 0.82, N.y);
+        vec3 mossDust = mix(vec3(0.28, 0.38, 0.18), vec3(0.56, 0.52, 0.36), smoothstep(0.48, 0.85, lum));
+        vec3 albedo = mix(rockBase, mossDust, topMask * 0.28);
 
         float baseAO = smoothstep(-0.38, 0.44, vLocalPos.y);
-        albedo *= (0.14 + 0.86 * baseAO);
+        albedo *= (0.34 + 0.66 * baseAO);
 
         float NdotL = max(dot(N, sunDir), 0.0);
         vec3 H = normalize(sunDir + V);
-        float spec = pow(max(dot(N, H), 0.0), mix(14.0, 38.0, 1.0 - rough)) * 0.10 * topMask;
+        float spec = pow(max(dot(N, H), 0.0), mix(14.0, 38.0, 1.0 - rough)) * 0.18 * topMask;
 
         BakedGISample gi = sampleBakedGI(vWorldPos, N);
-        float giSun = mix(0.28, 1.10, gi.sunTrans);
-        vec3 sunLight = sunCol * (0.04 + 0.98 * NdotL) * giSun * uSunIntensity;
-        // Downward-facing rock undersides catch warm sunlit sand bounce from the corridor!
-        float underMask = smoothstep(0.25, -0.55, N.y);
-        vec3 bakedIndirect = gi.indirect * 0.56 + gi.floorBounce * underMask * 0.34;
+        float giSun = mix(0.46, 1.15, gi.sunTrans);
+        vec3 sunLight = sunCol * (0.14 + 1.05 * NdotL) * giSun * uSunIntensity;
+        // Downward-facing rock undersides catch warm sunlit coral-sand bounce!
+        float underMask = smoothstep(0.30, -0.55, N.y);
+        vec3 bakedIndirect = gi.indirect * 0.78 + gi.floorBounce * underMask * 0.52;
 
-        float caust = sampleOrganicCaustics(vWorldPos, uTime) * topMask * giSun;
-        vec3 lit = albedo * (sunLight * gi.ao + bakedIndirect + sunCol * caust * 0.95 * uSunIntensity) + sunCol * vec3(0.86, 0.98, 0.96) * spec * giSun * uSunIntensity;
+        vec3 caustRGB = sampleChromaticCaustics(vWorldPos, uTime) * (0.28 + 0.88 * topMask) * giSun;
+        vec3 lit = albedo * (sunLight * mix(1.0, gi.ao, 0.68) + bakedIndirect + sunCol * caustRGB * 1.85 * uSunIntensity) + sunCol * vec3(0.92, 1.00, 0.96) * spec * giSun * uSunIntensity;
         fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
       }
     `,

@@ -10,12 +10,12 @@ export const DEFAULT_EXPOSURE = 1.02;
 
 export const SUN_DIRECTION = new THREE.Vector3(0.06, 0.94, -0.34).normalize();
 
-export const WATER_FOG_COLOR    = new THREE.Color('#077f92');
-export const WATER_DEEP_COLOR   = new THREE.Color('#02324c');
-export const WATER_ZENITH_COLOR = new THREE.Color('#14c4cc');
+export const WATER_FOG_COLOR    = new THREE.Color('#0788a4');
+export const WATER_DEEP_COLOR   = new THREE.Color('#023a60');
+export const WATER_ZENITH_COLOR = new THREE.Color('#18cdd8');
 
-// Clean Jerlov Type I Caribbean optical attenuation (fast red drop-off, crystal turquoise-aqua transmission)
-export const BEER_LAMBERT_SIGMA = new THREE.Vector3(0.155, 0.030, 0.025);
+// Clean Jerlov Type I Caribbean optical attenuation (fast red drop-off, radiant crystal turquoise-aqua transmission)
+export const BEER_LAMBERT_SIGMA = new THREE.Vector3(0.135, 0.024, 0.020);
 
 function createDummyGi3D(r, g, b, a) {
   const tex = new THREE.Data3DTexture(new Uint8Array([r, g, b, a]), 1, 1, 1);
@@ -133,8 +133,8 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
   // Physical Beer-Lambert depth-attenuated downwelling sunlight from sea surface (y = 12.2)
   vec3 evalBeerSun(float worldY) {
     float depth = max(0.0, 12.2 - worldY);
-    vec3 surfSun = vec3(1.22, 1.08, 0.88);
-    return surfSun * exp(-uSigma * depth * 0.54);
+    vec3 surfSun = vec3(1.38, 1.24, 1.02);
+    return surfSun * exp(-uSigma * depth * 0.44);
   }
 
   BakedGISample sampleBakedGI(vec3 worldPos, vec3 N) {
@@ -316,39 +316,58 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
 
   vec3 getWaterVolumeColor(vec3 rayDir) {
     float elev = clamp(rayDir.y * 0.5 + 0.5, 0.0, 1.0);
-    float centerGlow = pow(max(0.0, -rayDir.z), 2.0) * smoothstep(-0.18, 0.55, rayDir.y);
-    float sideDepth = smoothstep(0.18, 0.86, abs(rayDir.x));
-    vec3 baseCol = mix(uDeepColor, uFogColor, smoothstep(0.16, 0.68, elev));
-    baseCol = mix(baseCol, uZenithColor * 1.06, smoothstep(0.54, 0.94, elev) * 0.50 + centerGlow * 0.42);
-    baseCol *= (1.0 - sideDepth * 0.36);
+    vec3 sunUp = getUnderSunDir();
+    float sunGlow = pow(max(0.0, dot(rayDir, sunUp)), 2.6);
+    float upBright = smoothstep(0.42, 0.92, elev);
+    float sideDepth = smoothstep(0.24, 0.92, abs(rayDir.x));
+    vec3 baseCol = mix(uDeepColor, uFogColor, smoothstep(0.14, 0.64, elev));
+    baseCol = mix(baseCol, uZenithColor * 0.94, upBright * 0.54 + sunGlow * 0.32);
+    // Sunlit tropical forward-scattering bloom toward the overhead sun cone
+    baseCol += vec3(0.04, 0.20, 0.24) * sunGlow * (0.40 + 0.60 * upBright);
+    baseCol *= (1.0 - sideDepth * 0.24);
     return baseCol * uSunIntensity;
   }
 
-  // Snell-projected, depth-focused sharp cellular wave-interference caustics aligned 1:1 with godrays!
+  // Snell-projected, razor-sharp lacy cellular wave-interference caustics aligned 1:1 with godrays!
+  float sampleCausticField(vec2 projXZ, float depth, float t) {
+    vec2 p = projXZ * 0.96;
+    vec2 warp = vec2(
+      sin(p.y * 1.55 + t * 0.72) + 0.52 * cos(p.x * 2.15 - t * 0.54),
+      cos(p.x * 1.62 - t * 0.64) + 0.52 * sin(p.y * 2.05 + t * 0.58)
+    );
+    vec2 q1 = p + warp * 0.42 + vec2(t * 0.16, t * 0.11);
+    vec2 q2 = p * 1.68 - warp * 0.34 + vec2(-t * 0.13, t * 0.15);
+
+    float w1 = sin(q1.x * 2.35 + sin(q1.y * 2.15)) * cos(q1.y * 2.45 - cos(q1.x * 1.95));
+    float w2 = sin(q2.x * 2.65 - cos(q2.y * 2.25)) * cos(q2.y * 2.35 + sin(q2.x * 2.05));
+    float sharp = mix(11.5, 6.8, smoothstep(1.5, 12.0, depth));
+    float r1 = pow(clamp(1.0 - abs(w1), 0.0, 1.0), sharp);
+    float r2 = pow(clamp(1.0 - abs(w2), 0.0, 1.0), sharp);
+    float nodes = pow(clamp(1.0 - abs(w1 + w2) * 0.5, 0.0, 1.0), sharp * 1.25) * 0.95;
+    float focusEnv = smoothstep(0.20, 1.4, depth) * mix(1.0, 0.86, smoothstep(5.5, 12.5, depth));
+    return (r1 * 0.52 + r2 * 0.48 + nodes) * focusEnv * uCausticStr;
+  }
+
   float sampleOrganicCaustics(vec3 worldPos, float t) {
     vec3 sunUp = getUnderSunDir();
     float depth = max(0.0, 12.2 - worldPos.y);
     vec2 projXZ = worldPos.xz + sunUp.xz * (depth / max(0.35, sunUp.y));
-    vec2 p = projXZ * 0.68;
-    vec2 warp = vec2(
-      sin(p.y * 1.45 + t * 0.65) + 0.55 * cos(p.x * 1.95 - t * 0.48),
-      cos(p.x * 1.52 - t * 0.58) + 0.55 * sin(p.y * 1.85 + t * 0.52)
-    );
-    vec2 q1 = p + warp * 0.44 + vec2(t * 0.14, t * 0.09);
-    vec2 q2 = p * 1.48 - warp * 0.36 + vec2(-t * 0.11, t * 0.13);
-
-    // Dual-layer interlaced bright caustic webs (crisp filaments + bright nodal intersections)
-    float w1 = sin(q1.x * 2.25 + sin(q1.y * 2.05)) * cos(q1.y * 2.35 - cos(q1.x * 1.85));
-    float w2 = sin(q2.x * 2.55 - cos(q2.y * 2.15)) * cos(q2.y * 2.25 + sin(q2.x * 1.95));
-    float sharp = mix(6.8, 4.4, smoothstep(2.0, 12.0, depth));
-    float r1 = pow(clamp(1.0 - abs(w1), 0.0, 1.0), sharp);
-    float r2 = pow(clamp(1.0 - abs(w2), 0.0, 1.0), sharp);
-    float nodes = pow(clamp(1.0 - abs(w1 + w2) * 0.5, 0.0, 1.0), sharp * 1.35) * 0.65;
-    float focusEnv = smoothstep(0.25, 1.6, depth) * mix(1.0, 0.84, smoothstep(5.5, 12.5, depth));
-    return (r1 * 0.52 + r2 * 0.48 + nodes) * focusEnv * uCausticStr;
+    return sampleCausticField(projXZ, depth, t);
   }
 
-  // Unified continuous single-pass air+water Beer-Lambert attenuation (crystalline foreground, deep oceanic teal!)
+  // Chromatic RGB-dispersed caustics (warm gold-amber / cyan prismatic fringes per Ocean Visual Encyclopedia!)
+  vec3 sampleChromaticCaustics(vec3 worldPos, float t) {
+    vec3 sunUp = getUnderSunDir();
+    float depth = max(0.0, 12.2 - worldPos.y);
+    vec2 projXZ = worldPos.xz + sunUp.xz * (depth / max(0.35, sunUp.y));
+    vec2 disp = vec2(0.036, -0.022) * smoothstep(0.5, 8.0, depth);
+    float cR = sampleCausticField(projXZ + disp, depth, t);
+    float cG = sampleCausticField(projXZ,        depth, t);
+    float cB = sampleCausticField(projXZ - disp, depth, t);
+    return vec3(cR * 1.08, cG * 1.04, cB * 0.96);
+  }
+
+  // Unified continuous single-pass air+water Beer-Lambert attenuation (crystalline foreground, seamless horizon dissolve!)
   vec3 applyUnderwaterFog(vec3 color, vec3 worldPos, vec3 camPos) {
     vec3 toFrag = worldPos - camPos;
     float dist = length(toFrag);
@@ -358,15 +377,18 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
     float subDist = dist * subFrac;
     float airMix  = smoothstep(0.0, 0.28, 1.0 - subFrac);
 
-    float dEff = mix(max(0.0, subDist - 6.8), subDist, airMix);
-    vec3 trans = exp(-uSigma * dEff * mix(0.76, 1.15, airMix));
+    float dEff = mix(max(0.0, subDist - 7.8), subDist, airMix);
+    vec3 trans = exp(-uSigma * dEff * mix(0.72, 1.10, airMix));
     vec3 underScatter = getWaterVolumeColor(rayDir);
-    vec3 airViewScatter = mix(vec3(0.004, 0.14, 0.19), vec3(0.016, 0.34, 0.38), exp(-subDist * 0.085)) * uSunIntensity;
+    vec3 airViewScatter = mix(vec3(0.005, 0.15, 0.21), vec3(0.020, 0.36, 0.40), exp(-subDist * 0.085)) * uSunIntensity;
     vec3 scatter = mix(underScatter, airViewScatter, airMix);
 
-    float fogAmt = 1.0 - exp(-dEff * mix(0.022, 0.085, airMix));
-    vec3 attenuated = color * mix(vec3(1.0), trans, mix(0.76, 1.0, airMix));
-    return mix(attenuated, scatter, clamp(fogAmt, 0.0, 0.92));
+    float baseFog = 1.0 - exp(-dEff * mix(0.017, 0.085, airMix));
+    // Seamless horizon dissolve before seabed plane edge (eliminates hard straight floor horizon!)
+    float edgeDissolve = smoothstep(36.0, 56.0, subDist) * (1.0 - airMix);
+    float fogAmt = clamp(max(baseFog, edgeDissolve), 0.0, 1.0);
+    vec3 attenuated = color * mix(vec3(1.0), trans, mix(0.68, 1.0, airMix));
+    return mix(attenuated, scatter, fogAmt);
   }
 `;
 
