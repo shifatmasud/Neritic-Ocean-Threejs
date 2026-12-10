@@ -7,8 +7,8 @@
 - **Above-Water & Backlit Waves**:
   - Radiant Caribbean turquoise-aqua shallow reef water (`#1a899e` / `#093d54` / `#4ccae0`, `BEER_LAMBERT_SIGMA = (0.095, 0.030, 0.028)`) transitioning smoothly to deep sapphire offshore swells.
   - Luminous backlit wave-face subsurface scattering (`waveSSS`) glowing where sunlight scatters through thin backlit wave faces.
-  - Cohesive physical Snell-refracted, wave-distorted transparent water (`refractRT` + `copyScene` with `gl_FragDepth` + `surfScene` + 4-tap optical capillary refraction + depth-guard & horizon sky-bleed guard `downIntoWater` / `refrValid`).
-  - Grazing capillary normal damping (`grazeDamp`) and translucent glassy Fresnel (`reflMix`) so the underwater kelp forest shines seamlessly through the wave surface without any opaque pasted-on look.
+  - Cohesive physical Snell-refracted, wave-distorted transparent water (`refractRT` + mobile-safe `copyScene` color blit with zero `gl_FragDepth` + `surfScene` + 4-tap optical refraction + depth-guard & horizon sky-bleed guard `downIntoWater` / `refrValid`).
+  - 100% pure 3-cascade NOAA 46221 FFT + GPGPU surface normals (zero fake capillary normal map; tightened Cascade 3 `L3 = 11.4 m`), grazing normal damping (`grazeDamp`), softened photographic speculars, and translucent glassy Fresnel (`reflMix`).
   - Soft coastal cumulus clouds & solar aureole in `evalCoastalDaySky`.
 - **Single Unified World-Space Waterline (`src/app.js`)**:
   - Strictly ONE world-space waterline via `uInvViewProj` near-plane FFT evaluation + camera-centered ocean grid + all 5 Subsystem 11 effects active.

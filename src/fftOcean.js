@@ -96,8 +96,8 @@ export class NoaaFFTOcean {
   constructor(N = 64, domainL = 92.0) {
     this.N = N;
     this.L = domainL;
-    this.L2 = 53.7;
-    this.L3 = 16.8; // Real NOAA 46221 coastal wind-wave band (breaks reflections horizontally!)
+    this.L2 = 38.5; // Secondary cross-swell cascade (richer rolling wave trains)
+    this.L3 = 11.4; // Crisp NOAA 46221 wind-chop cascade (100% pure FFT, zero fake normal texture!)
     this.rotCos = Math.cos(0.6458);  // +37 deg
     this.rotSin = Math.sin(0.6458);
 
@@ -180,7 +180,7 @@ export class NoaaFFTOcean {
         const { s: sNoaa, dirDeg } = sampleNoaaSpectrum(freqHz);
 
         const wavelength = (2.0 * Math.PI) / kLen;
-        const microSuppress = Math.exp(-Math.pow(3.2 / Math.max(wavelength, 0.5), 2.0));
+        const microSuppress = Math.exp(-Math.pow(2.4 / Math.max(wavelength, 0.5), 2.0));
 
         // Real NOAA per-frequency directional spread (groundswell 264° -> +Z, NW chop angled naturally)
         const relAng = (dirDeg * Math.PI) / 180.0 - meanRad;
@@ -208,7 +208,7 @@ export class NoaaFFTOcean {
     // Scaled gently (0.285m) so 3D swells feel lively and true-to-life without clipping kelp canopy
     let sumSq = 0.0;
     for (let i = 0; i < N * N; i++) sumSq += rawRe[i] * rawRe[i] + rawIm[i] * rawIm[i];
-    const targetSigma = 0.285;
+    const targetSigma = 0.355; // Lively rolling ocean swells (~1.42m Hs)
     const normScale = sumSq > 1e-12 ? (targetSigma / Math.sqrt(sumSq * 2.0)) : 1.0;
 
     for (let m = 0; m < N; m++) {
@@ -324,7 +324,7 @@ export class NoaaFFTOcean {
     const v2 = rz / this.L2 + 0.61;
     const h1 = this._sampleBilinearHeight(u1, v1);
     const h2 = this._sampleBilinearHeight(u2, v2);
-    return (h1 * 0.70 + h2 * 0.30) * 1.75 * waveScale;
+    return (h1 * 0.74 + h2 * 0.42) * 1.75 * waveScale;
   }
 
   solveBuoyancy(x, z, span, t, waveScale = 1.0, out = null) {
@@ -379,20 +379,79 @@ export const FFT_OCEAN_GLSL = /* glsl */ `
     vec4 s1 = texture(uFftOcean, uv1);
     vec4 s2 = texture(uFftOcean, uv2);
 
-    float h = (s1.r * 0.70 + s2.r * 0.30) * uWaveScale * macroGust;
-    vec2 g1 = s1.gb * 0.70;
-    vec2 g2 = (R2T * s2.gb) * (0.30 * (uFftDomains.x / uFftDomains.y));
+    float h = (s1.r * 0.74 + s2.r * 0.42) * uWaveScale * macroGust;
+    vec2 g1 = s1.gb * 0.74;
+    vec2 g2 = (R2T * s2.gb) * (0.42 * (uFftDomains.x / uFftDomains.y));
     vec2 grad = (g1 + g2) * macroGust;
 
     if (medWeight > 0.01) {
       vec2 uv3 = (R3 * xz) / uFftDomains.z + vec2(0.71, 0.19);
       vec4 s3 = texture(uFftOcean, uv3);
       h += s3.r * 0.24 * medWeight * uWaveScale;
-      vec2 g3 = (R3T * s3.gb) * (0.14 * medWeight * (uFftDomains.x / uFftDomains.z));
+      vec2 g3 = (R3T * s3.gb) * (0.135 * medWeight * (uFftDomains.x / uFftDomains.z));
       grad += g3;
     }
 
     return vec3(h, grad.x * uWaveScale, grad.y * uWaveScale);
   }
 
+
+  // =========================================================================
+  // PHYSICAL MULTI-DIRECTIONAL GERSTNER GRAVITY WAVES + JACOBIAN WAVE BREAKING
+  // Exact finite-depth gravity dispersion: omega = sqrt(g * k * tanh(k * d))
+  // Returns: disp (xyz trochoidal offset), grad (xy surface slope), jacobian (J < 0.5 -> wave breaking!)
+  // =========================================================================
+  struct GerstnerResult {
+    vec3 disp;
+    vec2 grad;
+    float jacobian;
+  };
+
+  GerstnerResult evalGerstnerGravityWaves(vec2 xz, float t, float scale, float dist) {
+    GerstnerResult res;
+    res.disp = vec3(0.0);
+    res.grad = vec2(0.0);
+    float J = 1.0;
+
+    // 6 real vertex-displaced finite-depth Gerstner gravity wave trains (d = 15.2m):
+    // vec4(dirX, dirZ, wavelength_m, amplitude_m), steepness Q
+    const vec4 W[6] = vec4[6](
+      vec4( 0.16,  0.987, 34.0, 0.38),  // Primary rolling ocean swell
+      vec4(-0.44,  0.898, 21.5, 0.26),  // Cross-swell (diamond peaks)
+      vec4( 0.38,  0.925, 11.8, 0.16),  // Steepening wind gravity wave
+      vec4(-0.29,  0.957,  6.4, 0.092), // Medium gravity wave
+      vec4( 0.51,  0.860,  3.6, 0.052), // Short gravity chop (real vertex displacement!)
+      vec4(-0.18,  0.984,  2.1, 0.030)  // Fine near-field gravity wave (real vertex displacement!)
+    );
+    const float Q[6] = float[6](0.68, 0.62, 0.58, 0.52, 0.46, 0.40);
+
+    for (int i = 0; i < 6; i++) {
+      float lam = W[i].z;
+      // Distance-aware Nyquist fade so short vertex waves never alias on distant mesh rings
+      float distW = (i < 3) ? 1.0 : (1.0 - smoothstep(lam * 9.0, lam * 24.0, dist));
+      if (distW <= 0.005) continue;
+      vec2 D = W[i].xy;
+      float k = 6.2831853 / lam;
+      float A = W[i].w * scale * distW;
+      float om = sqrt(9.81 * k * tanh(k * 15.2));
+      float ph = dot(D, xz) * k - om * t + float(i) * 1.73;
+      float c = cos(ph);
+      float s = sin(ph);
+      float qka = Q[i] * k * A;
+
+      res.disp.x -= Q[i] * A * D.x * s;
+      res.disp.z -= Q[i] * A * D.y * s;
+      res.disp.y += A * c;
+
+      // Exact Gerstner analytical slope matching the 3D displaced vertex geometry!
+      float denom = max(0.36, 1.0 - qka * c);
+      res.grad += (-k * A * s / denom) * D;
+
+      // Exact surface compression Jacobian (J drops toward 0 on pinching, breaking crests!)
+      J -= qka * c;
+    }
+
+    res.jacobian = clamp(J, 0.0, 1.8);
+    return res;
+  }
 `;

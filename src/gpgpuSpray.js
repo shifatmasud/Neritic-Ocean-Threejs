@@ -142,7 +142,7 @@ export function createGpgpuWaveSpray(renderer, fftOcean, isMobileDev = false) {
       uCurrentStr: KELP_UNIFORMS.uCurrentStr,
       uSurfaceY:   { value: SURFACE_Y },
       uFftOcean:   { value: fftOcean.texture },
-      uWaveScale:  { value: 0.95 },
+      uWaveScale:  { value: 1.12 },
       uFftDomains: { value: new THREE.Vector3(fftOcean.L, fftOcean.L2, fftOcean.L3) },
     },
     vertexShader: simVert,
@@ -160,21 +160,23 @@ export function createGpgpuWaveSpray(renderer, fftOcean, isMobileDev = false) {
         float role = seed.z; // <0.42: fine crest foam bead, >=0.42: airborne micro-spray droplet
         float isSpray = step(0.42, role);
 
-        // Check if particle needs respawn
+        // Check if particle needs respawn (synced to 6-train Gerstner + NOAA FFT breaking crests!)
+        float hScale = clamp(uCurrentStr, 0.3, 1.8);
         vec3 wCur = sampleNoaaFftOcean(posLife.xz, 0.85);
-        float surfCur = uSurfaceY + wCur.x * 1.58 * clamp(uCurrentStr, 0.3, 1.8);
+        GerstnerResult gwCur = evalGerstnerGravityWaves(posLife.xz, uTime, 0.96 * hScale, 14.0);
+        float surfCur = uSurfaceY + wCur.x * 1.15 * hScale + gwCur.disp.y;
         bool dead = (life <= 0.0) || (isSpray > 0.5 && posLife.y < surfCur + 0.02);
 
         if (dead) {
-          float cycle = floor(uTime * 1.3 + seed.w * 19.0);
+          float cycle = floor(uTime * 1.35 + seed.w * 19.0);
           vec2 sxz = getSpawnXZ(seed, cycle);
           vec3 wS = sampleNoaaFftOcean(sxz, 1.0);
-          float hScale = clamp(uCurrentStr, 0.3, 1.8);
-          float crestH = wS.x * 1.58 * hScale;
-          float slopeMag = length(wS.yz) * hScale;
-          float crestScore = crestH + slopeMag * 0.42;
+          GerstnerResult gwS = evalGerstnerGravityWaves(sxz, uTime, 0.96 * hScale, 14.0);
+          float crestH = wS.x * 1.15 * hScale + gwS.disp.y;
+          float slopeMag = length(wS.yz * 1.22 * hScale + gwS.grad);
+          float crestScore = crestH + slopeMag * 0.38;
 
-          if (crestH > 0.46 && crestScore > 0.66) {
+          if ((gwS.jacobian < 0.58 && crestH > 0.22) || (crestH > 0.48 && crestScore > 0.72)) {
             float r1 = gpHash(seed.xy + vec2(cycle, 7.1));
             float r2 = gpHash(seed.yx + vec2(11.3, cycle));
             float r3 = gpHash(seed.zw + vec2(cycle * 0.7, 5.9));
@@ -232,7 +234,7 @@ export function createGpgpuWaveSpray(renderer, fftOcean, isMobileDev = false) {
       uCurrentStr: KELP_UNIFORMS.uCurrentStr,
       uSurfaceY:   { value: SURFACE_Y },
       uFftOcean:   { value: fftOcean.texture },
-      uWaveScale:  { value: 0.95 },
+      uWaveScale:  { value: 1.12 },
       uFftDomains: { value: new THREE.Vector3(fftOcean.L, fftOcean.L2, fftOcean.L3) },
     },
     vertexShader: simVert,
@@ -252,21 +254,23 @@ export function createGpgpuWaveSpray(renderer, fftOcean, isMobileDev = false) {
         float hScale = clamp(uCurrentStr, 0.3, 1.8);
 
         vec3 wCur = sampleNoaaFftOcean(posLife.xz, 0.85);
-        float surfCur = uSurfaceY + wCur.x * 1.58 * hScale;
+        GerstnerResult gwCur = evalGerstnerGravityWaves(posLife.xz, uTime, 0.96 * hScale, 14.0);
+        float surfCur = uSurfaceY + wCur.x * 1.15 * hScale + gwCur.disp.y;
         bool dead = (life <= 0.0) || (isSpray > 0.5 && posLife.y < surfCur + 0.02);
 
         if (dead) {
-          float cycle = floor(uTime * 1.3 + seed.w * 19.0);
+          float cycle = floor(uTime * 1.35 + seed.w * 19.0);
           vec2 sxz = getSpawnXZ(seed, cycle);
           vec3 wS = sampleNoaaFftOcean(sxz, 1.0);
-          float crestH = wS.x * 1.58 * hScale;
-          float slopeMag = length(wS.yz) * hScale;
-          float crestScore = crestH + slopeMag * 0.42;
+          GerstnerResult gwS = evalGerstnerGravityWaves(sxz, uTime, 0.96 * hScale, 14.0);
+          float crestH = wS.x * 1.15 * hScale + gwS.disp.y;
+          float slopeMag = length(wS.yz * 1.22 * hScale + gwS.grad);
+          float crestScore = crestH + slopeMag * 0.38;
 
-          if (crestH > 0.46 && crestScore > 0.66) {
-            vec2 horiz = -wS.yz * 1.12 * hScale;
-            float rLife = 0.55 + 0.45 * gpHash(seed.xy + vec2(cycle, 13.7));
-            float startY = uSurfaceY + crestH + mix(0.08, 0.14, isSpray);
+          if ((gwS.jacobian < 0.58 && crestH > 0.22) || (crestH > 0.48 && crestScore > 0.72)) {
+            vec2 horiz = -wS.yz * 0.72 * hScale + gwS.disp.xz;
+            float rLife = 0.58 + 0.48 * gpHash(seed.xy + vec2(cycle, 13.7));
+            float startY = uSurfaceY + crestH + mix(0.06, 0.16, isSpray);
             outPos = vec4(sxz.x + horiz.x, startY, sxz.y + horiz.y, rLife);
             return;
           }
@@ -278,9 +282,10 @@ export function createGpgpuWaveSpray(renderer, fftOcean, isMobileDev = false) {
         // Advance position along GPU velocity
         vec3 p = posLife.xyz + velRole.xyz * uDt;
         if (isSpray < 0.5) {
-          // Fine foam beads ride smoothly atop the live displaced swell crest
+          // Fine foam beads ride smoothly atop the live Gerstner + FFT displaced swell crest
           vec3 wNext = sampleNoaaFftOcean(p.xz, 0.85);
-          p.y = uSurfaceY + wNext.x * 1.58 * hScale + 0.085;
+          GerstnerResult gwNext = evalGerstnerGravityWaves(p.xz, uTime, 0.96 * hScale, 14.0);
+          p.y = uSurfaceY + wNext.x * 1.15 * hScale + gwNext.disp.y + 0.065;
         }
 
         float decay = mix(0.42, 0.92, isSpray) * (0.75 + 0.50 * seed.w);
