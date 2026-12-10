@@ -165,34 +165,33 @@ function initKelpForestScene() {
   const surfScene = new THREE.Scene();
   surfScene.add(waterAndRays.surfMesh);
 
+  // Mobile-safe pure color blit (ZERO gl_FragDepth write, frustumCulled=false -> fixes Adreno/Mali black sky!)
   const copyScene = new THREE.Scene();
   const copyCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const copyMat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
-    depthTest: true,
-    depthWrite: true,
-    depthFunc: THREE.AlwaysDepth,
+    depthTest: false,
+    depthWrite: false,
     uniforms: {
       tColor: { value: refractRT.texture },
-      tDepth: { value: refractDepthTex },
     },
     vertexShader: /* glsl */ `out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
     fragmentShader: /* glsl */ `
       precision highp float;
       uniform sampler2D tColor;
-      uniform sampler2D tDepth;
       in vec2 vUv;
       out vec4 fragColor;
       void main() {
         fragColor = texture(tColor, vUv);
-        gl_FragDepth = texture(tDepth, vUv).r;
       }
     `,
   });
-  copyScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), copyMat));
+  const copyQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), copyMat);
+  copyQuad.frustumCulled = false;
+  copyScene.add(copyQuad);
 
   const gpgpuSpray = createGpgpuWaveSpray(renderer, fftOcean, isMobileDev);
-  scene.add(gpgpuSpray.points);
+  surfScene.add(gpgpuSpray.points);
 
   const giantKelp = createGiantKelpForest();
   const seabedAndRocks = createSeabedAndRocks(giantKelp.stalks);
@@ -370,7 +369,7 @@ function initKelpForestScene() {
       uInvViewProj:   { value: new THREE.Matrix4() },
       uSurfaceY:      { value: SURFACE_Y },
       uFftOcean:      { value: fftOcean.texture },
-      uWaveScale:     { value: 0.95 },
+      uWaveScale:     { value: 1.12 },
       uFftDomains:    { value: new THREE.Vector3(fftOcean.L, fftOcean.L2, fftOcean.L3) },
       uCurrentStr:    KELP_UNIFORMS.uCurrentStr,
       uLensWetness:   { value: 0.0 },
@@ -936,7 +935,13 @@ function initKelpForestScene() {
       mainDraws += renderer.info.render.calls;
       mainTris += renderer.info.render.triangles;
       renderer.setRenderTarget(postRT);
-      renderer.render(copyScene, copyCam);
+      if (isCameraAbove) {
+        // Pure above-water: mobile-safe color blit (preserves sky dome with ZERO gl_FragDepth!) + ocean surface & spray
+        renderer.render(copyScene, copyCam);
+      } else {
+        // Waterline split: hardware-native depth render for underwater godrays & DoF (zero gl_FragDepth!)
+        renderer.render(scene, camera);
+      }
       renderer.autoClear = false;
       renderer.render(surfScene, camera);
       renderer.autoClear = true;
