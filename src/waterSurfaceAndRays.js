@@ -118,6 +118,16 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
   domeMesh.layers.enable(1);
   group.add(domeMesh);
 
+  // Direct mobile-safe sky dome (depthTest/depthWrite false -> zero FBO blit black sky on Adreno/Mali)
+  const directSkyMat = domeMat.clone();
+  directSkyMat.depthTest = false;
+  directSkyMat.depthWrite = false;
+  const directSkyMesh = new THREE.Mesh(domeGeo, directSkyMat);
+  directSkyMesh.renderOrder = -10;
+  directSkyMesh.frustumCulled = false;
+  directSkyMesh.matrixAutoUpdate = false;
+  directSkyMesh.updateMatrix();
+
   const OCEAN_SIZE = 740.0;
   const oceanSegs = isMobileDev ? 68 : 96;
   const surfGeo = new THREE.PlaneGeometry(OCEAN_SIZE, OCEAN_SIZE, oceanSegs, oceanSegs);
@@ -241,8 +251,8 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
       float evalAtlasRoughFresnel(float cosThetaI, float rough) {
         float ci = clamp(cosThetaI, 0.0, 1.0);
         float R0 = 0.02;
-        float num = pow(1.0 - ci, 5.0 * exp(-2.69 * rough));
-        return clamp(R0 + (1.0 - R0) * num / (1.0 + 22.7 * pow(rough, 1.5)), 0.02, 1.0);
+        float num = pow(max(1.0 - ci, 1e-4), 5.0 * exp(-2.69 * rough));
+        return clamp(R0 + (1.0 - R0) * num / (1.0 + 22.7 * pow(max(rough, 1e-4), 1.5)), 0.02, 1.0);
       }
 
       // Smith masking-shadowing lambda (GodotOceanWaves / Acerola) for physically bounded GGX & SSS!
@@ -629,5 +639,5 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
   surfMesh.matrixAutoUpdate = false;
   surfMesh.updateMatrix();
   // surfMesh is rendered in its own surfScene after refractRT capture for true Snell refraction!
-  return { group, surfMat, surfMesh };
+  return { group, surfMat, surfMesh, directSkyMesh };
 }

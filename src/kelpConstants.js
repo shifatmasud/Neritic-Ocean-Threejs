@@ -191,19 +191,19 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
     vec3 midSkyCol = vec3(0.10, 0.42, 0.86);
     vec3 horizCol  = vec3(0.42, 0.72, 0.94);
 
-    float horizBand = pow(1.0 - elev, 5.2);
+    float horizBand = pow(max(1.0 - elev, 1e-4), 5.2);
     vec3 sky = mix(horizCol, midSkyCol, smoothstep(0.0, 0.24, elev));
     sky = mix(sky, zenithCol, smoothstep(0.18, 0.76, elev));
-    sky += vec3(0.14, 0.11, 0.05) * pow(sunAlign, 3.5) * (0.25 + 0.75 * horizBand);
+    sky += vec3(0.14, 0.11, 0.05) * pow(max(sunAlign, 1e-4), 3.5) * (0.25 + 0.75 * horizBand);
 
-    float mieHalo = pow(sunAlign, 3.8) * 0.24 + pow(sunAlign, 8.5) * 0.34 + pow(sunAlign, 28.0) * 0.82;
+    float mieHalo = pow(max(sunAlign, 1e-4), 3.8) * 0.24 + pow(max(sunAlign, 1e-4), 8.5) * 0.34 + pow(max(sunAlign, 1e-4), 28.0) * 0.82;
     sky += vec3(1.06, 0.98, 0.82) * mieHalo;
     if (includeSunDisc) {
       float sunDisc = smoothstep(0.9978, 0.9994, sunAlign) * 3.4;
       sky += vec3(1.25, 1.18, 0.98) * sunDisc;
     }
 
-    vec3 mistCol = mix(vec3(0.54, 0.78, 0.95), vec3(0.84, 0.90, 0.92), pow(sunAlign, 3.0) * 0.35);
+    vec3 mistCol = mix(vec3(0.54, 0.78, 0.95), vec3(0.84, 0.90, 0.92), pow(max(sunAlign, 1e-4), 3.0) * 0.35);
     sky = mix(sky, mistCol, smoothstep(0.045, 0.0, elev) * 0.24);
     return sky * uSunIntensity;
   }
@@ -271,7 +271,7 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
           vec3 cloudShadow = mix(vec3(0.32, 0.46, 0.66), vec3(0.54, 0.68, 0.84), elev);
           vec3 cloudLit    = vec3(1.06, 1.05, 1.03);
           cumCol = mix(cloudShadow, cloudLit, smoothstep(0.12, 0.88, litTop));
-          cumCol += vec3(0.24, 0.21, 0.14) * pow(sunAlign, 5.0) * (1.0 - cumDens * 0.42);
+          cumCol += vec3(0.24, 0.21, 0.14) * pow(max(sunAlign, 1e-4), 5.0) * (1.0 - cumDens * 0.42);
         }
       }
 
@@ -319,7 +319,7 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
   vec3 getWaterVolumeColor(vec3 rayDir) {
     float elev = clamp(rayDir.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 sunUp = getUnderSunDir();
-    float sunGlow = pow(max(0.0, dot(rayDir, sunUp)), 5.0);
+    float sunGlow = pow(max(1e-4, dot(rayDir, sunUp)), 5.0);
     float upBright = smoothstep(0.48, 0.94, elev);
     float sideDepth = smoothstep(0.20, 0.90, abs(rayDir.x));
     vec3 baseCol = mix(uDeepColor, uFogColor, smoothstep(0.20, 0.72, elev));
@@ -344,9 +344,9 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
     float w2 = sin(q2.x * 2.75 - cos(q2.y * 2.25)) * cos(q2.y * 2.45 + sin(q2.x * 2.05));
     float focalBlur = clamp(abs(depth - 4.2) / 9.0, 0.0, 1.0);
     float sharp = mix(20.0, 10.5, focalBlur);
-    float r1 = pow(clamp(1.0 - abs(w1), 0.0, 1.0), sharp);
-    float r2 = pow(clamp(1.0 - abs(w2), 0.0, 1.0), sharp);
-    float nodes = pow(clamp(1.0 - abs(w1 + w2) * 0.5, 0.0, 1.0), sharp * 1.30) * 0.85;
+    float r1 = pow(clamp(1.0 - abs(w1), 1e-4, 1.0), sharp);
+    float r2 = pow(clamp(1.0 - abs(w2), 1e-4, 1.0), sharp);
+    float nodes = pow(clamp(1.0 - abs(w1 + w2) * 0.5, 1e-4, 1.0), sharp * 1.30) * 0.85;
     float focusEnv = smoothstep(0.25, 1.4, depth) * mix(1.0, 0.58, smoothstep(5.5, 12.2, depth));
     return (r1 * 0.48 + r2 * 0.46 + nodes * 0.88) * 0.86 * focusEnv * uCausticStr;
   }

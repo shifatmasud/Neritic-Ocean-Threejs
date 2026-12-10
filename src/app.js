@@ -165,30 +165,9 @@ function initKelpForestScene() {
   const surfScene = new THREE.Scene();
   surfScene.add(waterAndRays.surfMesh);
 
-  // Mobile-safe pure color blit (ZERO gl_FragDepth write, frustumCulled=false -> fixes Adreno/Mali black sky!)
-  const copyScene = new THREE.Scene();
-  const copyCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const copyMat = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
-    depthTest: false,
-    depthWrite: false,
-    uniforms: {
-      tColor: { value: refractRT.texture },
-    },
-    vertexShader: /* glsl */ `out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
-    fragmentShader: /* glsl */ `
-      precision highp float;
-      uniform sampler2D tColor;
-      in vec2 vUv;
-      out vec4 fragColor;
-      void main() {
-        fragColor = texture(tColor, vUv);
-      }
-    `,
-  });
-  const copyQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), copyMat);
-  copyQuad.frustumCulled = false;
-  copyScene.add(copyQuad);
+  // Direct mobile-safe sky scene (eliminates FBO blit black sky on Adreno/Mali GPUs & saves 1 shader program)
+  const skyScene = new THREE.Scene();
+  skyScene.add(waterAndRays.directSkyMesh);
 
   const gpgpuSpray = createGpgpuWaveSpray(renderer, fftOcean, isMobileDev);
   surfScene.add(gpgpuSpray.points);
@@ -301,11 +280,11 @@ function initKelpForestScene() {
         float cosTheta = dot(rd, sunUp);
         float phase = mix(0.38, 1.25, clamp(hgPhase(cosTheta, 0.68) * 1.85, 0.0, 1.0));
 
-        const int STEPS = ${isMobileDev ? 28 : 48};
+        const int STEPS = ${isMobileDev ? 40 : 48};
         const float MAX_MARCH = 28.0;
-        float stepLen = MAX_MARCH / float(STEPS);
-        // High-density deterministic midpoint integration: crisp old-gold shafts with ZERO checker dither & ZERO slice clouds!
-        float jitter = 0.5;
+        // Adaptive step length + smooth IGN jitter: eliminates mobile depth-slice cloud banding while preserving exact old-gold look
+        float stepLen = clamp(marchLen / float(STEPS), 0.12, MAX_MARCH / float(STEPS));
+        float jitter = 0.15 + 0.70 * ign(gl_FragCoord.xy);
 
         vec3 accum = vec3(0.0);
         for (int i = 0; i < STEPS; i++) {
@@ -320,17 +299,17 @@ function initKelpForestScene() {
           float tUp = depthBelow / max(0.30, sunUp.y);
           vec2 surfXZ = p.xz + sunUp.xz * tUp;
 
-          // Old-gold crisp sculpted diagonal cathedral sun shafts (fine wave lensing + kelp canopy shadow carving!)
+          // Old-gold crisp sculpted diagonal cathedral sun shafts (pow-guarded against Adreno/Mali GLSL ES 3.00 NaNs!)
           vec3 w = sampleNoaaFftOcean(surfXZ, 0.45);
           float s1 = sgNoise2(surfXZ * 0.85 + vec2(uTime * 0.09, -uTime * 0.06));
           float s2 = sgNoise2(surfXZ * 1.85 - vec2(uTime * 0.07, uTime * 0.08));
           float lensWave = s1 * 0.52 + s2 * 0.48 + w.x * 0.34;
           float waveLens = smoothstep(0.48, 0.88, lensWave);
-          float shaftDensity = 0.048 + pow(waveLens, 2.15) * 0.92 + pow(smoothstep(0.64, 0.92, lensWave), 2.9) * 0.58;
+          float shaftDensity = 0.048 + pow(max(waveLens, 1e-4), 2.15) * 0.92 + pow(max(smoothstep(0.64, 0.92, lensWave), 1e-4), 2.9) * 0.58;
 
           vec3 giUvw = clamp((p - vec3(-24.0, 0.0, -44.0)) / vec3(48.0, 12.2, 58.0), vec3(0.01), vec3(0.99));
           float canopyTrans = textureLod(tGiBot, giUvw, 0.0).a;
-          float shadowCarve = pow(smoothstep(0.18, 0.90, canopyTrans), 1.25);
+          float shadowCarve = pow(max(smoothstep(0.18, 0.90, canopyTrans), 1e-4), 1.25);
 
           vec3 beamSpectrum = exp(-uSigma * depthBelow * 0.68);
           float surfSoft = smoothstep(0.15, 1.35, depthBelow);
@@ -936,8 +915,8 @@ function initKelpForestScene() {
       mainTris += renderer.info.render.triangles;
       renderer.setRenderTarget(postRT);
       if (isCameraAbove) {
-        // Pure above-water: mobile-safe color blit (preserves sky dome with ZERO gl_FragDepth!) + ocean surface & spray
-        renderer.render(copyScene, copyCam);
+        // Pure above-water: render sky dome directly into postRT (zero FBO blit NaN/black sky on mobile) + ocean surface & spray
+        renderer.render(skyScene, camera);
       } else {
         // Waterline split: hardware-native depth render for underwater godrays & DoF (zero gl_FragDepth!)
         renderer.render(scene, camera);
