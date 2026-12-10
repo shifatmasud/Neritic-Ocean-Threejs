@@ -28,10 +28,10 @@ function flowAt(x, y, z, t, out, curStr, lag, pace) {
   const swellZ = Math.cos(tt * 0.54 + x * 0.13 - z * 0.12 + hNorm * 1.3) * 0.14
                + Math.cos(hNorm * Math.PI * 1.25 - tt * 0.64) * 0.08;
   const swellY = Math.sin(tt * 0.76 + x * 0.16 + z * 0.14) * 0.04;
-  const s = (0.35 + 0.55 * curStr) * hFac;
-  out[0] = (0.08 + swellX) * s;
+  const s = (0.42 + 0.62 * curStr) * hFac;
+  out[0] = (0.20 + swellX * 1.25) * s;
   out[1] = swellY * s;
-  out[2] = (-0.03 + swellZ) * s;
+  out[2] = (-0.10 + swellZ * 1.35) * s;
 }
 
 class KelpChains {
@@ -347,8 +347,10 @@ function create17KelpMaterials() {
 
         vec3 axis = normalize(aAxis.xyz + vec3(0.0, 1e-4, 0.0));
         vec3 outward = normalize(aOut.xyz + vec3(1e-4, 0.0, 0.0));
-        vec3 startDir = normalize(axis * 0.48 + outward * 0.88);
-        vec3 carried = normalize(axis * 0.34 + outward * 0.60 + aFlow.xyz * 1.35 + vec3(0.0, -0.10, 0.0));
+        float rPitch = sin(phase * 1.73) * 0.34;
+        float rYaw   = cos(phase * 2.19) * 0.28;
+        vec3 startDir = normalize(axis * (0.36 + rPitch * 0.55) + outward * 0.84 + vec3(0.14 + rYaw * 0.35, -0.16 + rPitch * 0.45, rYaw * 0.25));
+        vec3 carried  = normalize(axis * (0.14 + rPitch * 0.40) + outward * 0.46 + aFlow.xyz * 2.15 + vec3(0.24 + rYaw * 0.30, -0.34 + rPitch * 0.50, -0.08 - rYaw * 0.25));
 
         vec3 P1 = startDir * (L * 0.36);
         vec3 P2 = carried * L;
@@ -368,10 +370,10 @@ function create17KelpMaterials() {
         float flutter = sin(uTime * 1.45 + phase - u * 5.2) * (L * 0.036) * (u * u);
         centre += N * flutter;
 
-        float W = halfW * smoothstep(0.0, 0.09, u) * pow(max(sin((u * 0.92 + 0.06) * 3.14159265), 0.0), 0.70);
+        float W = halfW * smoothstep(0.0, 0.09, u) * pow(max(sin(u * 3.14159265), 0.0), 0.72) * (1.0 - smoothstep(0.78, 1.0, u) * 0.42);
 
         float freq = L * 36.0;
-        float ruffle = W * 0.42 * (w * w) * sin(u * freq + phase * 3.0);
+        float ruffle = W * 0.56 * (w * w) * sin(u * freq + phase * 3.0);
         float pock = W * 0.05 * sin(u * freq * 2.7) * cos(w * 9.0);
         float bulge = ruffle + pock;
 
@@ -405,6 +407,10 @@ function create17KelpMaterials() {
       void main() {
         float u = vLeafUv.x;
         float w = vLeafUv.y;
+        // Organic serrated/ruffled Macrocystis blade margin (0 extra tris!)
+        float organicTaper = 1.0 - smoothstep(0.62, 1.0, u) * 0.42;
+        float serrate = (0.89 + 0.11 * sin(u * 54.0 + vWorldPos.y * 5.2 + vWorldPos.x * 3.4)) * organicTaper;
+        if (abs(w) > serrate) discard;
 
         vec3 N = normalize(vNormal);
         if (!gl_FrontFacing) N = -N;
@@ -414,46 +420,49 @@ function create17KelpMaterials() {
         vec3 sunCol = evalBeerSun(vWorldPos.y);
         float camDist = length(cameraPosition - vWorldPos);
 
-        float close = smoothstep(3.8, 1.0, camDist);
-        float veinPhase = w * (30.0 - u * 8.0) + sin(u * 9.0) * 0.5;
-        float vein = smoothstep(0.55, 0.95, cos(veinPhase));
-        float crinkle = sin(u * 170.0 + w * 6.0) * 0.5;
-        N = normalize(N - across * (sin(veinPhase) * 0.28 * close) + across * (crinkle * 0.08 * close));
+        float close = smoothstep(14.5, 1.5, camDist);
+        // Organic Macrocystis corrugated bullations (replaces regular corduroy stripes!)
+        float bull1 = sgNoise2(vec2(u * 24.0 + vWorldPos.x * 2.1, w * 7.5 + vWorldPos.z * 2.1));
+        float bull2 = sgNoise2(vec2(u * 52.0 - vWorldPos.z * 3.0, w * 14.0));
+        float crinkle = sin(u * 34.0 + abs(w) * 8.0 + bull1 * 3.6) * 0.14;
+        float bullGrad = (bull1 - 0.5) * 0.36 + (bull2 - 0.5) * 0.18 + crinkle;
+        float midrib = exp(-w * w * 18.0);
+        N = normalize(N + across * (bullGrad * close) + vec3(0.0, ((bull2 - 0.5) * 0.16 + crinkle * 0.35) * close, 0.0));
 
-        float streak = sin(w * 37.0 + sin(u * 11.0) * 2.0) * 0.06 + 0.97;
-        float blotch = sin(u * 23.0 + w * 3.0) * sin(u * 7.3) * 0.08 + 1.0;
-        float middle = 1.0 - pow(1.0 - abs(w), 6.0) * 0.22;
-        float edge = smoothstep(0.68, 1.0, abs(w)) * 0.28 + 1.0;
-        float toTip = mix(0.60, 1.15, smoothstep(0.0, 0.50, u));
+        float blotch = 0.84 + 0.30 * bull1;
+        float middle = 1.0 - midrib * 0.24;
+        float edge = smoothstep(0.72, 1.0, abs(w)) * 0.16 + 1.0;
+        float toTip = mix(0.62, 1.08, smoothstep(0.0, 0.55, u));
         float heightGlow = smoothstep(0.05, 0.92, clamp(vWorldPos.y / 10.6, 0.0, 1.0));
 
-        // Authentic Macrocystis pyrifera rich dark olive-umber shadows -> burnished golden-ochre sunlit canopy!
-        vec3 baseBlade = mix(vec3(0.065, 0.070, 0.012), vec3(0.28, 0.21, 0.024), 0.20 + 0.80 * heightGlow);
-        vec3 tone = baseBlade * streak * blotch * middle * edge * toTip * (1.0 - vein * close * 0.26);
+        // Authentic dark wet olive-brown shaded kelp -> warm golden-amber backlit canopy
+        vec3 baseBlade = mix(vec3(0.022, 0.030, 0.005), vec3(0.145, 0.102, 0.012), 0.14 + 0.86 * heightGlow);
+        vec3 tone = baseBlade * blotch * middle * edge * toTip * (0.88 + 0.24 * bull2);
 
-        // Rich sculptural contrast: deep dark-olive undersides vs bright sunlit faces
         float wrapL = max(0.0, (dot(N, sunDir) + 0.10) / 1.10);
         BakedGISample gi = sampleBakedGI(vWorldPos, N);
-        float giSun = mix(0.20, 1.16, gi.sunTrans);
-        vec3 sunDirect = sunCol * (0.03 + 1.12 * wrapL) * (0.52 + 0.56 * heightGlow) * giSun * uSunIntensity;
-        vec3 ambient = gi.indirect * 0.32 + gi.floorBounce * smoothstep(0.30, -0.55, N.y) * 0.18;
+        float giSun = mix(0.24, 1.12, gi.sunTrans);
+        vec3 sunDirect = sunCol * (0.04 + 1.05 * wrapL) * (0.48 + 0.56 * heightGlow) * giSun * uSunIntensity;
+        vec3 ambient = gi.indirect * 0.28 + gi.floorBounce * smoothstep(0.30, -0.55, N.y) * 0.18;
 
-        // Glowing honey-amber backlit subsurface scattering through translucent ruffled edges
-        float thickness = mix(0.20, 1.0, pow(1.0 - abs(w), 1.6)) * mix(1.0, 0.34, smoothstep(0.15, 0.95, u));
-        float translucency = 1.0 - thickness * 0.70;
-        vec3 sssDir = normalize(sunDir + N * 0.32);
-        float backScatter = pow(clamp(dot(V, -sssDir), 0.0, 1.0), 2.4);
-        float wrapTrans = pow(max(0.0, dot(-N, sunDir) * 0.55 + 0.45), 2.0);
-        float rimTrans = pow(1.0 - max(dot(N, V), 0.0), 2.3);
-        vec3 sssTint = mix(vec3(1.22, 0.66, 0.04), vec3(1.62, 1.12, 0.14), translucency) * sunCol;
-        vec3 sss = tone * sssTint * (0.14 * wrapTrans + 2.15 * backScatter + 0.62 * rimTrans) * translucency * (0.48 + 0.68 * heightGlow) * giSun * uSunIntensity;
+        // Warm translucent golden-amber backlit subsurface scattering strictly when backlit
+        float thickness = mix(0.18, 1.0, pow(1.0 - abs(w), 1.6)) * mix(1.0, 0.30, smoothstep(0.12, 0.95, u));
+        float translucency = 1.0 - thickness * 0.65;
+        vec3 sssDir = normalize(sunDir + N * 0.34);
+        float backScatter = pow(clamp(dot(V, -sssDir), 0.0, 1.0), 2.6);
+        float wrapTrans = pow(max(0.0, dot(-N, sunDir) * 0.50 + 0.50), 2.2);
+        float rimTrans = pow(1.0 - max(dot(N, V), 0.0), 2.4);
+        vec3 sssTint = mix(vec3(1.45, 0.72, 0.05), vec3(2.10, 1.24, 0.12), translucency) * sunCol;
+        vec3 amberGlow = mix(tone * 1.45, vec3(0.18, 0.12, 0.015), 0.42) * sssTint;
+        vec3 sss = amberGlow * (0.28 * wrapTrans + 2.15 * backScatter + 0.62 * rimTrans) * translucency * (0.48 + 0.68 * heightGlow) * giSun * uSunIntensity;
 
-        // Crisp wet mucilage specular highlight
+        // Crisp wet mucilage specular highlight + projected caustics dancing on fronds!
         vec3 H = normalize(sunDir + V);
-        float spec = pow(max(dot(N, H), 0.0), 46.0) * 0.56 * (0.45 + 0.55 * heightGlow) * giSun * uSunIntensity;
+        float spec = pow(max(dot(N, H), 0.0), 18.0) * 0.14 * (0.45 + 0.55 * heightGlow) * giSun * uSunIntensity;
 
-        vec3 caustCol = sunCol * vCaust * giSun * 0.95 * uSunIntensity;
-        vec3 lit = tone * (sunDirect + ambient + caustCol) + sss + sunCol * vec3(1.0, 0.94, 0.64) * spec;
+        float bladeCaust = max(vCaust, sampleOrganicCaustics(vWorldPos, uTime) * (0.45 + 0.55 * wrapL));
+        vec3 caustCol = sunCol * bladeCaust * giSun * 1.85 * uSunIntensity;
+        vec3 lit = tone * (sunDirect + ambient + caustCol) + sss + sunCol * vec3(0.86, 0.76, 0.38) * spec;
         fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
       }
     `,
@@ -475,9 +484,9 @@ function create17KelpMaterials() {
         vec3 along = normalize(axis * 0.55 + normalize(aOut.xyz + vec3(1e-4, 0.0, 0.0)) * 0.85);
         vec3 flatDir = normalize(cross(axis, aOut.xyz) + vec3(1e-4, 0.0, 0.0));
         vec3 third = cross(along, flatDir);
-        float s = aBase.w * 0.038 + 0.015;
+        float s = aBase.w * 0.028 + 0.011;
         vec3 wp = aBase.xyz
-                + along * (position.y * (s * 1.55) + s * 0.85)
+                + along * (position.y * (s * 1.85) + s * 0.78)
                 + flatDir * (position.x * s)
                 + third * (position.z * s);
         vec3 n = normalize(along * position.y + flatDir * position.x + third * position.z);
@@ -499,7 +508,7 @@ function create17KelpMaterials() {
         vec3 sunDir = getUnderSunDir();
         vec3 sunCol = evalBeerSun(vWorldPos.y);
         float NdotL = max(dot(N, sunDir), 0.0);
-        vec3 col = vec3(0.34, 0.27, 0.045);
+        vec3 col = vec3(0.048, 0.042, 0.008);
         vec3 H = normalize(sunDir + V);
         float spec = pow(max(dot(N, H), 0.0), 46.0) * 0.58 * uSunIntensity;
         vec3 sssDir = normalize(sunDir + N * 0.35);
@@ -606,7 +615,7 @@ function buildKelpSet(stipesMeta, chains, nodes, near, rng) {
     }
   }
 
-  const along = near ? 5 : 3;
+  const along = near ? 6 : 2;
   const across = 2;
   const leafPts = [];
   const leafIdx = [];
@@ -645,7 +654,7 @@ function buildKelpSet(stipesMeta, chains, nodes, near, rng) {
 
   let floatGeo = null;
   if (near) {
-    const sph = new THREE.SphereGeometry(1, 4, 2);
+    const sph = new THREE.SphereGeometry(1, 4, 3);
     floatGeo = new THREE.InstancedBufferGeometry();
     floatGeo.setAttribute('position', sph.getAttribute('position'));
     floatGeo.setAttribute('normal', sph.getAttribute('normal'));
@@ -787,8 +796,8 @@ export function createGiantKelpForest() {
       specs.push({
         root: new THREE.Vector3(rx, ry, rz),
         length,
-        lift: 0.72 + rng() * 0.26,
-        lean: new THREE.Vector3(0.08 + (rng() - 0.5) * 0.28, 1.80, -0.04 + (rng() - 0.5) * 0.28),
+        lift: 0.48 + rng() * 0.24,
+        lean: new THREE.Vector3(0.24 + (rng() - 0.5) * 0.46, 1.55, -0.08 + (rng() - 0.5) * 0.42),
       });
     }
   }

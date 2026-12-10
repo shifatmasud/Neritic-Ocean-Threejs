@@ -432,8 +432,8 @@ function createMeadowLakeUnderwaterGrassMaterial(opts = {}) {
                           + sin(uTime * 2.05 + wWarp.y * 1.25 + clumpPhase * 0.72) * 0.42;
           float crossWave = cos(uTime * 1.12 + wWarp.y - wWarp.x * 0.5 + clumpPhase * 0.52);
 
-          swayXZ.x += surgeWave * 0.135 * amp;
-          swayXZ.y += crossWave * 0.085 * amp;
+          swayXZ.x += (0.24 + surgeWave * 0.16) * amp;
+          swayXZ.y += (0.10 + crossWave * 0.10) * amp;
 
           // Arc-length preserving quadratic drop
           transformed.xz += swayXZ;
@@ -676,27 +676,27 @@ function createTexturedSeaweedMaterial(texture, sssColor, swayAmp, freq, specStr
         vec3 V = normalize(cameraPosition - vWorldPos);
         vec3 shadeN = normalize(mix(N, vec3(0.0, 1.0, 0.0), 0.36));
 
-        vec3 albedo = tex.rgb * uTintMul * vInstTint;
-        float rootAO = smoothstep(0.0, 0.38, vUv.y);
-        albedo *= (0.18 + 0.82 * rootAO);
+        vec3 albedo = tex.rgb * uTintMul * vInstTint * 1.14;
+        float rootAO = smoothstep(0.0, 0.36, vUv.y);
+        albedo *= (0.34 + 0.66 * rootAO);
 
         vec3 sunDir = getUnderSunDir();
         vec3 sunCol = evalBeerSun(vWorldPos.y);
-        float wrapL = max(0.0, (dot(shadeN, sunDir) + 0.22) / 1.22);
-        float backLight = pow(clamp(dot(V, -sunDir) * 0.5 + 0.5, 0.0, 1.0), 2.2);
-        float rim = pow(1.0 - max(dot(N, V), 0.0), 2.2);
+        float wrapL = max(0.0, (dot(shadeN, sunDir) + 0.32) / 1.32);
+        float backLight = pow(clamp(dot(V, -sunDir) * 0.5 + 0.5, 0.0, 1.0), 1.9);
+        float rim = pow(1.0 - max(dot(N, V), 0.0), 1.8);
 
         vec3 H = normalize(sunDir + V);
-        float spec = pow(max(dot(N, H), 0.0), 32.0) * uSpecStr;
+        float spec = pow(max(dot(N, H), 0.0), 28.0) * (uSpecStr * 1.65 + 0.18);
 
         BakedGISample gi = sampleBakedGI(vWorldPos, shadeN);
-        float giSun = mix(0.28, 1.10, gi.sunTrans);
-        vec3 sunDirect = sunCol * wrapL * giSun * gi.ao * uSunIntensity;
-        vec3 ambient = gi.indirect * 0.52 + gi.floorBounce * smoothstep(0.25, -0.5, shadeN.y) * 0.24;
-        float caust = sampleOrganicCaustics(vWorldPos, uTime) * max(0.0, shadeN.y * 0.5 + 0.5) * giSun;
-        vec3 sss = uSssColor * sunCol * (0.18 + 0.52 * backLight + 0.36 * rim) * smoothstep(0.20, 0.95, vUv.y) * giSun * uSunIntensity;
+        float giSun = mix(0.48, 1.15, gi.sunTrans);
+        vec3 sunDirect = sunCol * (0.18 + 1.08 * wrapL) * giSun * mix(1.0, gi.ao, 0.55) * uSunIntensity;
+        vec3 ambient = gi.indirect * 0.88 + gi.floorBounce * smoothstep(0.30, -0.5, shadeN.y) * 0.48 + vec3(0.04, 0.14, 0.16) * uSunIntensity;
+        vec3 caustRGB = sampleChromaticCaustics(vWorldPos, uTime) * (0.35 + 0.65 * max(0.0, shadeN.y * 0.5 + 0.5)) * giSun;
+        vec3 sss = uSssColor * sunCol * (0.36 + 0.88 * backLight + 0.68 * rim) * smoothstep(0.10, 0.90, vUv.y) * giSun * uSunIntensity;
 
-        vec3 lit = albedo * (sunDirect + ambient + sunCol * caust * 0.72 * uSunIntensity) + sss + sunCol * vec3(0.86, 0.94, 0.90) * spec;
+        vec3 lit = albedo * (sunDirect + ambient + sunCol * caustRGB * 1.65 * uSunIntensity) + sss + sunCol * vec3(0.92, 0.98, 0.94) * spec;
         fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
       }
     `,
@@ -858,7 +858,7 @@ export function createUnderstorySeaweeds(stalks, heroBoulders) {
   // 2. SLENDER CURLING TRANSLUCENT PLUM RIBBONS
   // -----------------------------------------------------------------------
   const purpleGeo = createPurpleRibbonClusterGeo();
-  const purpleMat = createTexturedSeaweedMaterial(botTex.purpleRibbon, '#521c44', 0.24, 1.05, 0.22, [0.68, 0.58, 0.72]);
+  const purpleMat = createTexturedSeaweedMaterial(botTex.purpleRibbon, '#2c3818', 0.22, 1.05, 0.22, [0.62, 0.72, 0.22]);
   const purpleSpots = [];
 
   for (const st of stalks) {
@@ -885,11 +885,11 @@ export function createUnderstorySeaweeds(stalks, heroBoulders) {
     const y = getSeabedY(p.x, p.z) - 0.08;
     dummy.position.set(p.x, y, p.z);
     dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-    dummy.scale.set(p.scale, p.scale * (0.86 + rng() * 0.30), p.scale);
+    dummy.scale.set(p.scale * 0.58, p.scale * (0.38 + rng() * 0.16), p.scale * 0.58);
     dummy.updateMatrix();
     purpleInst.setMatrixAt(i, dummy.matrix);
     purplePhases[i] = rng() * Math.PI * 2;
-    tint.setRGB(0.84 + rng() * 0.24, 0.78 + rng() * 0.18, 0.86 + rng() * 0.24);
+    tint.setRGB(0.76 + rng() * 0.22, 0.82 + rng() * 0.18, 0.44 + rng() * 0.16);
     purpleInst.setColorAt(i, tint);
   }
   purpleGeo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(purplePhases, 1));
@@ -904,7 +904,7 @@ export function createUnderstorySeaweeds(stalks, heroBoulders) {
   // 3. LUSH FOREGROUND CORNER MAGENTA / CRIMSON / ROSE LEAFY ALGAE
   // -----------------------------------------------------------------------
   const redGeo = createCurvedClusterGeo(0.68, 0.56, 3, 0.18, 3);
-  const redMat = createTexturedSeaweedMaterial(botTex.redAlgae, '#9a324e', 0.08, 1.35, 0.16, [0.76, 0.68, 0.74]);
+  const redMat = createTexturedSeaweedMaterial(botTex.redAlgae, '#1e221b', 0.08, 1.25, 0.10, [0.36, 0.30, 0.24]);
   const redSpots = [];
 
   const heroRedAnchors = [
@@ -945,14 +945,14 @@ export function createUnderstorySeaweeds(stalks, heroBoulders) {
     const y = getSeabedY(r.x, r.z) - 0.05;
     dummy.position.set(r.x, y, r.z);
     dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-    dummy.scale.setScalar(r.scale);
+    dummy.scale.setScalar(r.scale * 0.58);
     dummy.updateMatrix();
     redInst.setMatrixAt(i, dummy.matrix);
     redPhases[i] = rng() * Math.PI * 2;
     const hueShift = rng();
-    if (hueShift < 0.38) tint.setRGB(1.06, 0.76, 0.78);
-    else if (hueShift < 0.74) tint.setRGB(0.98, 0.84, 0.94);
-    else tint.setRGB(0.86, 0.70, 1.00);
+    if (hueShift < 0.45) tint.setRGB(0.32, 0.34, 0.24);
+    else if (hueShift < 0.80) tint.setRGB(0.28, 0.30, 0.26);
+    else tint.setRGB(0.36, 0.38, 0.22);
     redInst.setColorAt(i, tint);
   }
   redGeo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(redPhases, 1));
@@ -964,7 +964,7 @@ export function createUnderstorySeaweeds(stalks, heroBoulders) {
   group.add(redInst);
 
   // 4. SUBTLE SEAFOAM-MINT REEF ACCENTS
-  const mintMat = createTexturedSeaweedMaterial(botTex.redAlgae, '#82d6be', 0.05, 1.15, 0.18, [0.48, 1.18, 1.02]);
+  const mintMat = createTexturedSeaweedMaterial(botTex.redAlgae, '#1c2c1a', 0.05, 1.15, 0.10, [0.24, 0.36, 0.18]);
   const mintAnchors = [
     { x:  1.75, z: 9.8, s: 0.64 },
     { x: -2.45, z: 6.2, s: 0.48 },

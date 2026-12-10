@@ -21,6 +21,7 @@ const CAMERA_PRESETS = {
   corridor: { label: 'Kelp Corridor',  pos: [0.0, 2.55, 13.6],   target: [0.0, 4.35, -18.0] },
   canopy:   { label: 'Sunlit Canopy',  pos: [-0.8, 3.80, 9.2],   target: [0.6, 10.6, -12.0] },
   surface:  { label: 'Above Ocean',    pos: [0.0, 15.6, 18.0],   target: [0.0, 15.2, -34.0] },
+  split:    { label: 'Waterline Split',pos: [0.0, 12.24, 5.5],   target: [0.0, 12.15, -22.0] },
   backlit:  { label: 'Backlit Waves',  pos: [-1.2, 13.85, 14.0], target: [1.8, 12.35, -18.0] },
   aerial:   { label: 'Ocean Horizon',  pos: [-10.0, 20.5, 24.0], target: [0.0, 15.0, -30.0] },
   reef:     { label: 'Reef Floor',     pos: [-1.4, 1.35, 11.4],  target: [1.8, 1.05, 2.0] },
@@ -147,8 +148,48 @@ function initKelpForestScene() {
   // Clean undisturbed ocean at startup; interactive ripples & wakes spawn on pointer/touch input
   gpgpuWater.updateNormals();
 
-  const waterAndRays = createWaterSurfaceAndRays(fftOcean, reflectRT.texture, isMobileDev, gpgpuWater.getTexture(), simBounds);
+  const rtW = Math.max(1, Math.round(width * curDpr));
+  const rtH = Math.max(1, Math.round(height * curDpr));
+  const refractDepthTex = new THREE.DepthTexture(rtW, rtH, THREE.UnsignedIntType);
+  refractDepthTex.minFilter = THREE.NearestFilter;
+  refractDepthTex.magFilter = THREE.NearestFilter;
+  const refractRT = new THREE.WebGLRenderTarget(rtW, rtH, {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    type: THREE.HalfFloatType,
+    depthTexture: refractDepthTex,
+  });
+
+  const waterAndRays = createWaterSurfaceAndRays(fftOcean, reflectRT.texture, isMobileDev, gpgpuWater.getTexture(), simBounds, refractRT.texture, refractDepthTex);
   scene.add(waterAndRays.group);
+  const surfScene = new THREE.Scene();
+  surfScene.add(waterAndRays.surfMesh);
+
+  const copyScene = new THREE.Scene();
+  const copyCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const copyMat = new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    depthTest: true,
+    depthWrite: true,
+    depthFunc: THREE.AlwaysDepth,
+    uniforms: {
+      tColor: { value: refractRT.texture },
+      tDepth: { value: refractDepthTex },
+    },
+    vertexShader: /* glsl */ `out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+    fragmentShader: /* glsl */ `
+      precision highp float;
+      uniform sampler2D tColor;
+      uniform sampler2D tDepth;
+      in vec2 vUv;
+      out vec4 fragColor;
+      void main() {
+        fragColor = texture(tColor, vUv);
+        gl_FragDepth = texture(tDepth, vUv).r;
+      }
+    `,
+  });
+  copyScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), copyMat));
 
   const gpgpuSpray = createGpgpuWaveSpray(renderer, fftOcean, isMobileDev);
   scene.add(gpgpuSpray.points);
@@ -165,8 +206,6 @@ function initKelpForestScene() {
   const marineLife = createMarineLife();
   scene.add(marineLife.group);
 
-  const rtW = Math.max(1, Math.round(width * curDpr));
-  const rtH = Math.max(1, Math.round(height * curDpr));
   const sceneDepthTex = new THREE.DepthTexture(rtW, rtH, THREE.UnsignedIntType);
   sceneDepthTex.minFilter = THREE.NearestFilter;
   sceneDepthTex.magFilter = THREE.NearestFilter;
@@ -263,10 +302,11 @@ function initKelpForestScene() {
         float cosTheta = dot(rd, sunUp);
         float phase = mix(0.38, 1.25, clamp(hgPhase(cosTheta, 0.68) * 1.85, 0.0, 1.0));
 
-        const int STEPS = ${isMobileDev ? 14 : 20};
-        const float MAX_MARCH = 32.0;
+        const int STEPS = ${isMobileDev ? 28 : 48};
+        const float MAX_MARCH = 28.0;
         float stepLen = MAX_MARCH / float(STEPS);
-        float jitter = ign(gl_FragCoord.xy);
+        // High-density deterministic midpoint integration: crisp old-gold shafts with ZERO checker dither & ZERO slice clouds!
+        float jitter = 0.5;
 
         vec3 accum = vec3(0.0);
         for (int i = 0; i < STEPS; i++) {
@@ -281,13 +321,13 @@ function initKelpForestScene() {
           float tUp = depthBelow / max(0.30, sunUp.y);
           vec2 surfXZ = p.xz + sunUp.xz * tUp;
 
-          // High-contrast sculpted cathedral sun shafts sliced by wave lensing & kelp canopy!
+          // Old-gold crisp sculpted diagonal cathedral sun shafts (fine wave lensing + kelp canopy shadow carving!)
           vec3 w = sampleNoaaFftOcean(surfXZ, 0.45);
-          float s1 = sgNoise2(surfXZ * 0.46 + vec2(uTime * 0.09, -uTime * 0.06));
-          float s2 = sgNoise2(surfXZ * 1.05 - vec2(uTime * 0.07, uTime * 0.08));
-          float lensWave = s1 * 0.54 + s2 * 0.46 + w.x * 0.42;
-          float waveLens = smoothstep(0.50, 0.88, lensWave);
-          float shaftDensity = pow(waveLens, 2.70) + pow(smoothstep(0.70, 0.95, lensWave), 3.2) * 0.60;
+          float s1 = sgNoise2(surfXZ * 0.85 + vec2(uTime * 0.09, -uTime * 0.06));
+          float s2 = sgNoise2(surfXZ * 1.85 - vec2(uTime * 0.07, uTime * 0.08));
+          float lensWave = s1 * 0.52 + s2 * 0.48 + w.x * 0.34;
+          float waveLens = smoothstep(0.48, 0.88, lensWave);
+          float shaftDensity = 0.048 + pow(waveLens, 2.15) * 0.92 + pow(smoothstep(0.64, 0.92, lensWave), 2.9) * 0.58;
 
           vec3 giUvw = clamp((p - vec3(-24.0, 0.0, -44.0)) / vec3(48.0, 12.2, 58.0), vec3(0.01), vec3(0.99));
           float canopyTrans = textureLod(tGiBot, giUvw, 0.0).a;
@@ -300,8 +340,8 @@ function initKelpForestScene() {
           accum += beamSpectrum * (shaftDensity * shadowCarve * surfSoft * viewExt * segDt);
         }
 
-        // Luminous sunlit Caribbean aqua-gold volumetric cathedral shafts
-        vec3 rayCol = accum * phase * vec3(0.46, 1.04, 1.02) * 0.27 * uRayStrength * uSunIntensity;
+        // Radiant Loop-10 sunlit Caribbean turquoise-aqua cathedral godrays
+        vec3 rayCol = accum * phase * vec3(0.54, 1.02, 1.04) * 0.28 * uRayStrength * uSunIntensity;
         rayCol = rayCol / (vec3(1.0) + rayCol * 0.38);
         fragColor = vec4(rayCol, 1.0);
       }
@@ -319,26 +359,42 @@ function initKelpForestScene() {
     depthTest: false,
     depthWrite: false,
     uniforms: {
-      tDiffuse:     { value: postRT.texture },
-      tGodrays:     { value: godrayRT.texture },
-      tDepth:       { value: sceneDepthTex },
-      uTexelSize:   { value: new THREE.Vector2(1.0 / rtW, 1.0 / rtH) },
-      uExposure:     { value: DEFAULT_EXPOSURE },
-      uBloomWeight:  { value: 0.22 },
-      uWaterlineMix: { value: 0.0 },
-      uTime:         KELP_UNIFORMS.uTime,
+      tDiffuse:       { value: postRT.texture },
+      tGodrays:       { value: godrayRT.texture },
+      tDepth:         { value: sceneDepthTex },
+      uTexelSize:     { value: new THREE.Vector2(1.0 / rtW, 1.0 / rtH) },
+      uExposure:      { value: DEFAULT_EXPOSURE },
+      uBloomWeight:   { value: 0.22 },
+      uGodrayEnabled: { value: 1.0 },
+      uTime:          KELP_UNIFORMS.uTime,
+      uInvViewProj:   { value: new THREE.Matrix4() },
+      uSurfaceY:      { value: SURFACE_Y },
+      uFftOcean:      { value: fftOcean.texture },
+      uWaveScale:     { value: 0.95 },
+      uFftDomains:    { value: new THREE.Vector3(fftOcean.L, fftOcean.L2, fftOcean.L3) },
+      uCurrentStr:    KELP_UNIFORMS.uCurrentStr,
+      uLensWetness:   { value: 0.0 },
+      uCameraNearFar: { value: new THREE.Vector2(camera.near, camera.far) },
+      uAspect:        { value: width / Math.max(1, height) },
     },
     vertexShader: /* glsl */ `out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
     fragmentShader: /* glsl */ `
       precision highp float;
+      ${FFT_OCEAN_GLSL}
       uniform sampler2D tDiffuse;
       uniform sampler2D tGodrays;
       uniform sampler2D tDepth;
       uniform vec2 uTexelSize;
       uniform float uExposure;
       uniform float uBloomWeight;
-      uniform float uWaterlineMix;
+      uniform float uGodrayEnabled;
       uniform float uTime;
+      uniform mat4 uInvViewProj;
+      uniform float uSurfaceY;
+      uniform float uCurrentStr;
+      uniform float uLensWetness;
+      uniform vec2 uCameraNearFar;
+      uniform float uAspect;
       in vec2 vUv;
       out vec4 fragColor;
 
@@ -348,15 +404,154 @@ function initKelpForestScene() {
         return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
       }
 
-      void main() {
-        // Single-surface guarantee: zero fake 2D screen-space waterline band!
-        vec3 col = texture(tDiffuse, vUv).rgb;
+      float linearizeDepth(float d) {
+        float z = d * 2.0 - 1.0;
+        float n = uCameraNearFar.x;
+        float f = uCameraNearFar.y;
+        return (2.0 * n * f) / max(f + n - z * (f - n), 1e-4);
+      }
 
+      // Trig-free hash for zero-texture procedural refractive lens droplets
+      vec2 dropHash2(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.xx + p3.yz) * p3.zy);
+      }
+
+      // Subsystem 11: Real inverted-lens gravity teardrops strictly near waterline (zero soap-bubble marbles!)
+      vec4 evalLensDroplets(vec2 uv, float t, float wetness, float waterDelta) {
+        if (wetness < 0.01 || waterDelta > 0.028) return vec4(0.0);
+        // Strictly hug the lower air-side glass just above the wave splash zone (leaves upper sky 100% clean!)
+        float splashZone = exp(-max(0.0, waterDelta) * 62.0) * wetness;
+        if (splashZone < 0.02) return vec4(0.0);
+
+        vec2 aspectUv = vec2(uv.x * uAspect, uv.y);
+        vec2 totalOff = vec2(0.0);
+        float specHighlight = 0.0;
+        float rimDark = 0.0;
+
+        vec2 g1 = aspectUv * vec2(6.2, 4.4);
+        vec2 id1 = floor(g1);
+        vec2 f1 = fract(g1) - 0.5;
+        vec2 rnd1 = dropHash2(id1 + 19.7);
+        float slide1 = fract(t * (0.028 + rnd1.x * 0.036) + rnd1.y);
+        float dropY1 = 0.30 - slide1 * 0.60;
+        float dropX1 = (rnd1.x - 0.5) * 0.58 + sin(slide1 * 6.2831 + rnd1.y * 12.0) * 0.04;
+        vec2 d1 = f1 - vec2(dropX1, dropY1);
+        // Gravity-flattened teardrop silhouette (wider at bottom, tapered at top!)
+        float taper = 1.0 + clamp(d1.y * 3.8, -0.35, 0.55);
+        vec2 td1 = vec2(d1.x * taper, d1.y * 0.72);
+        float r1 = 0.028 + rnd1.y * 0.028;
+        float dist1 = length(td1);
+        float active1 = step(0.86, rnd1.x) * splashZone;
+        float m1 = smoothstep(r1, r1 * 0.68, dist1) * active1;
+        // Real convex water droplet INVERTS the scene vertically behind it!
+        totalOff += vec2(d1.x * 0.024, -d1.y * 0.058) / max(r1, 0.001) * m1;
+        rimDark = 0.0;
+        specHighlight += smoothstep(r1 * 0.22, 0.0, length(d1 - vec2(-r1 * 0.24, -r1 * 0.28))) * m1 * 0.28;
+
+        return vec4(totalOff, specHighlight, rimDark);
+      }
+
+      void main() {
+        // =====================================================================
+        // SUBSYSTEM 11: STRICT SINGLE WORLD-SPACE WATERLINE TRANSITION
+        // Reconstruct exact world-space point on camera near-plane (z_ndc = -1)
+        // and evaluate the EXACT same 3D FFT surface as surfMesh! Zero duplicate
+        // waterline, zero camera-Y trigger — air & water share ONE true seam!
+        // =====================================================================
+        vec4 nearClip = uInvViewProj * vec4(vUv * 2.0 - 1.0, -1.0, 1.0);
+        vec3 nearPos = nearClip.xyz / max(nearClip.w, 1e-5);
+
+        float waterDelta;
+        if (nearPos.y > uSurfaceY + 2.4) {
+          waterDelta = 3.0;
+        } else if (nearPos.y < uSurfaceY - 2.4) {
+          waterDelta = -3.0;
+        } else {
+          float hFade = clamp(uCurrentStr, 0.3, 1.8);
+          vec3 wNear0 = sampleNoaaFftOcean(nearPos.xz, 1.0);
+          vec2 preXZ  = nearPos.xz + wNear0.yz * 0.82 * hFade;
+          vec3 wNear  = sampleNoaaFftOcean(preXZ, 1.0);
+          float waterY = uSurfaceY + wNear.x * 1.48 * hFade;
+          waterDelta = nearPos.y - waterY;
+        }
+
+        // Organic multi-frequency capillary wave undulation right along the glass contact line (breaks any ruler straightness!)
+        float capMicro = (abs(waterDelta) < 0.045)
+          ? (sin(nearPos.x * 16.0 + nearPos.z * 11.0 + uTime * 2.2) * 0.0038
+           + sin(nearPos.x * 37.0 - nearPos.z * 29.0 - uTime * 3.4) * 0.0019
+           + sin(nearPos.x * 74.0 + nearPos.z * 53.0 + uTime * 4.8) * 0.00085)
+          : 0.0;
+        float wd = waterDelta + capMicro;
+
+        // Razor-thin physically refractive wet glass dome-port meniscus (~1.0-1.4mm)
+        float localThick = 0.0024 + 0.0007 * (0.5 + 0.5 * sin(nearPos.x * 22.0 - nearPos.z * 16.0 + uTime * 2.4));
+        float submergedPx   = smoothstep(0.0032, -0.0032, wd);
+        float meniscusPrism = exp(-pow(wd / (localThick * 1.35), 2.0));
+        float meniscusCore  = exp(-pow(wd / (localThick * 0.62), 2.0));
+        float airMask = 1.0 - submergedPx;
+
+        // 1. Waterline Optical Distortion: tight capillary glass-refraction right along the wet seam
+        vec2 sampleUv = vUv;
+        vec2 mDir = vec2(0.0, 1.0);
+        if (meniscusPrism > 0.005) {
+          vec2 mGrad = vec2(dFdx(wd), dFdy(wd));
+          float gLen = length(mGrad);
+          if (gLen > 1e-6) mDir = mGrad / gLen;
+          float prismWave = sin(clamp(wd / (localThick * 1.6), -1.0, 1.0) * 1.570796);
+          float refractAmt = prismWave * meniscusPrism * 0.019;
+          vec2 mTan = vec2(-mDir.y, mDir.x);
+          float tanRipple = sin(nearPos.x * 52.0 + uTime * 3.6) * meniscusCore * 0.0028;
+          sampleUv += mDir * refractAmt + mTan * tanRipple;
+        }
+
+        // 2. Lens Droplets: inverted-lens gravity teardrops strictly near splash zone (zero sky soap bubbles!)
+        vec4 dropRes = evalLensDroplets(vUv, uTime, airMask * (1.0 - meniscusPrism) * uLensWetness, wd);
+        sampleUv = clamp(sampleUv + dropRes.xy, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5);
+
+        // 3. Underwater Dome-Port Chromatic Aberration (subtle radial underwater + prismatic meniscus dispersion!)
+        vec2 radUv = sampleUv - 0.5;
+        float caStrength = submergedPx * 0.0020 * dot(radUv, radUv) * 2.2 + meniscusCore * 0.0055;
+        vec3 col;
+        if (caStrength > 0.00015) {
+          vec2 caOff = radUv * caStrength;
+          col.r = texture(tDiffuse, clamp(sampleUv + caOff, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).r;
+          col.g = texture(tDiffuse, sampleUv).g;
+          col.b = texture(tDiffuse, clamp(sampleUv - caOff, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).b;
+        } else {
+          col = texture(tDiffuse, sampleUv).rgb;
+        }
+
+        // 4. Underwater Depth of Field (tDepth-driven optical bokeh, strictly masked to submergedPx)
+        float rawDepth = texture(tDepth, sampleUv).r;
+        if (submergedPx > 0.02 && rawDepth < 0.9995) {
+          float linDepth = linearizeDepth(rawDepth);
+          float farCoc  = smoothstep(22.0, 72.0, linDepth) * 0.85;
+          float nearCoc = smoothstep(1.35, 0.30, linDepth) * 0.95;
+          float coc = max(farCoc, nearCoc) * submergedPx;
+          if (coc > 0.04) {
+            float rad = coc * 2.6;
+            vec2 o1 = vec2( 0.866,  0.500) * uTexelSize * rad;
+            vec2 o2 = vec2(-0.866,  0.500) * uTexelSize * rad;
+            vec2 o3 = vec2( 0.500, -0.866) * uTexelSize * rad;
+            vec2 o4 = vec2(-0.500, -0.866) * uTexelSize * rad;
+            vec3 dofCol = (
+              texture(tDiffuse, clamp(sampleUv + o1, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb +
+              texture(tDiffuse, clamp(sampleUv + o2, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb +
+              texture(tDiffuse, clamp(sampleUv + o3, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb +
+              texture(tDiffuse, clamp(sampleUv + o4, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb
+            ) * 0.25;
+            col = mix(col, dofCol, clamp(coc * 0.62, 0.0, 0.62));
+          }
+        }
+
+        // FXAA edge smoothing
         vec2 d = uTexelSize * 0.75;
-        vec3 nw = texture(tDiffuse, vUv + vec2(-d.x, -d.y)).rgb;
-        vec3 ne = texture(tDiffuse, vUv + vec2( d.x, -d.y)).rgb;
-        vec3 sw = texture(tDiffuse, vUv + vec2(-d.x,  d.y)).rgb;
-        vec3 se = texture(tDiffuse, vUv + vec2( d.x,  d.y)).rgb;
+        vec3 nw = texture(tDiffuse, clamp(sampleUv + vec2(-d.x, -d.y), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb;
+        vec3 ne = texture(tDiffuse, clamp(sampleUv + vec2( d.x, -d.y), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb;
+        vec3 sw = texture(tDiffuse, clamp(sampleUv + vec2(-d.x,  d.y), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb;
+        vec3 se = texture(tDiffuse, clamp(sampleUv + vec2( d.x,  d.y), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb;
         float lM = luma(col), lNW = luma(nw), lNE = luma(ne), lSW = luma(sw), lSE = luma(se);
         float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
         float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
@@ -364,15 +559,16 @@ function initKelpForestScene() {
           vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
           float dirScale = 1.0 / (min(abs(dir.x), abs(dir.y)) + 0.03);
           dir = clamp(dir * dirScale, vec2(-2.0), vec2(2.0)) * uTexelSize;
-          vec3 a = 0.5 * (texture(tDiffuse, vUv + dir * -0.167).rgb + texture(tDiffuse, vUv + dir * 0.167).rgb);
-          vec3 b = a * 0.5 + 0.25 * (texture(tDiffuse, vUv + dir * -0.5).rgb + texture(tDiffuse, vUv + dir * 0.5).rgb);
+          vec3 a = 0.5 * (texture(tDiffuse, clamp(sampleUv + dir * -0.167, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb + texture(tDiffuse, clamp(sampleUv + dir * 0.167, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb);
+          vec3 b = a * 0.5 + 0.25 * (texture(tDiffuse, clamp(sampleUv + dir * -0.5, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb + texture(tDiffuse, clamp(sampleUv + dir * 0.5, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb);
           col = (luma(b) < lMin || luma(b) > lMax) ? a : b;
         }
 
-        vec3 gCenter = texture(tGodrays, vUv).rgb;
-        if (dot(gCenter, vec3(1.0)) > 0.002) {
-          float dCenter = texture(tDepth, vUv).r;
-          vec2 gStep = uTexelSize * 2.4;
+        // Volumetric godrays strictly masked to submerged world-space pixels (never bleeds into air!)
+        vec3 gCenter = (uGodrayEnabled > 0.5 && submergedPx > 0.01) ? texture(tGodrays, sampleUv).rgb : vec3(0.0);
+        if (uGodrayEnabled > 0.5 && submergedPx > 0.01 && dot(gCenter, vec3(1.0)) > 0.002) {
+          float dCenter = rawDepth;
+          vec2 gStep = uTexelSize * 2.0;
           vec3 raySum = gCenter * 0.25;
           float wSum = 0.25;
           ${isMobileDev ? `
@@ -380,7 +576,7 @@ function initKelpForestScene() {
           offs[0] = vec2( gStep.x, 0.0); offs[1] = vec2(-gStep.x, 0.0);
           offs[2] = vec2(0.0,  gStep.y); offs[3] = vec2(0.0, -gStep.y);
           for (int k = 0; k < 4; k++) {
-            vec2 suv = clamp(vUv + offs[k], vec2(0.002), vec2(0.998));
+            vec2 suv = clamp(sampleUv + offs[k], uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5);
             float wDepth = exp(-abs(dCenter - texture(tDepth, suv).r) * 220.0);
             float wt = 0.1875 * wDepth;
             raySum += texture(tGodrays, suv).rgb * wt;
@@ -390,7 +586,7 @@ function initKelpForestScene() {
             for (int gx = -1; gx <= 1; gx++) {
               if (gx == 0 && gy == 0) continue;
               vec2 off = vec2(float(gx), float(gy)) * gStep;
-              vec2 suv = clamp(vUv + off, vec2(0.002), vec2(0.998));
+              vec2 suv = clamp(sampleUv + off, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5);
               float dTap = texture(tDepth, suv).r;
               float wSpatial = (gx == 0 || gy == 0) ? 0.125 : 0.0625;
               float wDepth = exp(-abs(dCenter - dTap) * 220.0);
@@ -399,15 +595,30 @@ function initKelpForestScene() {
               wSum += wt;
             }
           }`}
-          col += raySum / max(wSum, 1e-4);
+          col += (raySum / max(wSum, 1e-4)) * submergedPx * smoothstep(-0.004, -0.032, wd);
         }
+
+        // Razor-thin translucent dome-port meniscus (ZERO rubber tube! Subtle dark refractive film + crisp micro-glints):
+        if (meniscusPrism > 0.005) {
+          float darkTirCore = exp(-pow((wd + 0.00015) / (localThick * 0.58), 2.0));
+          float glintBreak  = pow(0.5 + 0.5 * sin(nearPos.x * 34.0 + nearPos.z * 23.0 + uTime * 2.9), 5.0);
+          float brokenSpec  = exp(-pow((wd - localThick * 0.45) / (localThick * 0.28), 2.0)) * glintBreak;
+          float causticEdge = exp(-pow((wd + localThick * 0.55) / (localThick * 0.38), 2.0)) * (0.35 + 0.65 * glintBreak);
+          col = mix(col, col * vec3(0.12, 0.34, 0.36), darkTirCore * 0.34);
+          col += vec3(0.96, 0.99, 1.00) * brokenSpec * 0.44;
+          col += vec3(0.10, 0.46, 0.48) * causticEdge * 0.22;
+        }
+
+        // Subtle sunlit specular glints on air-side lens droplets
+        col *= (1.0 - dropRes.w * 0.65);
+        col += vec3(0.92, 0.97, 1.0) * dropRes.z * 0.38;
 
         vec2 bOff = uTexelSize * 6.5;
         vec3 bSum = vec3(0.0);
-        bSum += max(texture(tDiffuse, vUv + vec2( bOff.x,  bOff.y)).rgb - 0.86, 0.0);
-        bSum += max(texture(tDiffuse, vUv + vec2(-bOff.x,  bOff.y)).rgb - 0.86, 0.0);
-        bSum += max(texture(tDiffuse, vUv + vec2( bOff.x, -bOff.y)).rgb - 0.86, 0.0);
-        bSum += max(texture(tDiffuse, vUv + vec2(-bOff.x, -bOff.y)).rgb - 0.86, 0.0);
+        bSum += max(texture(tDiffuse, clamp(sampleUv + vec2( bOff.x,  bOff.y), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb - 0.86, 0.0);
+        bSum += max(texture(tDiffuse, clamp(sampleUv + vec2(-bOff.x,  bOff.y), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb - 0.86, 0.0);
+        bSum += max(texture(tDiffuse, clamp(sampleUv + vec2( bOff.x, -bOff.y), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb - 0.86, 0.0);
+        bSum += max(texture(tDiffuse, clamp(sampleUv + vec2(-bOff.x, -bOff.y), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb - 0.86, 0.0);
         col += bSum * 0.25 * uBloomWeight;
 
         col *= uExposure;
@@ -431,11 +642,22 @@ function initKelpForestScene() {
     const p = CAMERA_PRESETS[key];
     if (!p) return;
     reflDirty = true;
+    let targetPosY = p.pos[1];
+    let targetLookY = p.target[1];
+    if (key === 'split') {
+      const hScale = Math.min(1.8, Math.max(0.3, KELP_UNIFORMS.uCurrentStr.value));
+      const liveY = SURFACE_Y + fftOcean.sampleHeight(p.pos[0], p.pos[2], 0.95) * hScale;
+      targetPosY = liveY + 0.07;
+      targetLookY = liveY - 0.12;
+      lensWetness = 0.82;
+    } else if (instant && p.pos[1] > SURFACE_Y + 1.0) {
+      lensWetness = 0.0;
+    }
     if (instant) {
       camAnim = null;
-      camera.position.set(...p.pos);
-      controls.target.set(...p.target);
-      camera.lookAt(...p.target);
+      camera.position.set(p.pos[0], targetPosY, p.pos[2]);
+      controls.target.set(p.target[0], targetLookY, p.target[2]);
+      camera.lookAt(p.target[0], targetLookY, p.target[2]);
       controls.update();
       return;
     }
@@ -481,7 +703,7 @@ function initKelpForestScene() {
   const panel = document.createElement('div');
   panel.className = 'hud-panel';
   panel.style.display = 'none';
-  const visiblePresets = ['corridor', 'canopy', 'surface', 'aerial', 'reef', 'school'];
+  const visiblePresets = ['corridor', 'canopy', 'split', 'surface', 'aerial', 'reef'];
   const presetBtnsHtml = visiblePresets
     .map((k) => `<button type="button" class="preset-btn ${k === 'corridor' ? 'active' : ''}" data-preset="${k}">${CAMERA_PRESETS[k].label}</button>`)
     .join('');
@@ -581,9 +803,11 @@ function initKelpForestScene() {
     camera.updateProjectionMatrix();
     const nW = Math.max(1, Math.round(w * curDpr));
     const nH = Math.max(1, Math.round(h * curDpr));
+    refractRT.setSize(nW, nH);
     postRT.setSize(nW, nH);
     godrayRT.setSize(Math.max(1, Math.round(nW * 0.5)), Math.max(1, Math.round(nH * 0.5)));
     postMat.uniforms.uTexelSize.value.set(1.0 / nW, 1.0 / nH);
+    postMat.uniforms.uAspect.value = w / Math.max(1, h);
   }
   window.addEventListener('resize', onResize);
 
@@ -627,6 +851,7 @@ function initKelpForestScene() {
   let lastT = performance.now();
   let emaMs = 16.6;
   let elapsed = 0;
+  let lensWetness = 0.0;
 
   const telemetry = {
     drawCalls: 0,
@@ -676,7 +901,9 @@ function initKelpForestScene() {
     }
     controls.update();
 
-    if (reflDirty || (frameCount % (isMobileDev ? 4 : 2) === 0)) {
+    // Stage 7: Altitude-gated reflection skip (skip underwater TIR planar pass when camera is above water!)
+    const isCameraAbove = camera.position.y > SURFACE_Y + 1.55;
+    if (!isCameraAbove && (reflDirty || (frameCount % (isMobileDev ? 4 : 2) === 0))) {
       reflDirty = false;
       camera.updateMatrixWorld();
       camera.getWorldDirection(_camDir);
@@ -701,22 +928,57 @@ function initKelpForestScene() {
       renderer.render(scene, reflCam);
     }
 
-    renderer.setRenderTarget(postRT);
-    renderer.render(scene, camera);
-    const mainDraws = renderer.info.render.calls;
-    const mainTris = renderer.info.render.triangles;
+    const needRefractPass = camera.position.y > SURFACE_Y - 1.25;
+    let mainDraws = 0, mainTris = 0;
+    if (needRefractPass) {
+      renderer.setRenderTarget(refractRT);
+      renderer.render(scene, camera);
+      mainDraws += renderer.info.render.calls;
+      mainTris += renderer.info.render.triangles;
+      renderer.setRenderTarget(postRT);
+      renderer.render(copyScene, copyCam);
+      renderer.autoClear = false;
+      renderer.render(surfScene, camera);
+      renderer.autoClear = true;
+      mainDraws += renderer.info.render.calls;
+      mainTris += renderer.info.render.triangles;
+    } else {
+      renderer.setRenderTarget(postRT);
+      renderer.render(scene, camera);
+      mainDraws += renderer.info.render.calls;
+      mainTris += renderer.info.render.triangles;
+      renderer.autoClear = false;
+      renderer.render(surfScene, camera);
+      renderer.autoClear = true;
+      mainDraws += renderer.info.render.calls;
+      mainTris += renderer.info.render.triangles;
+    }
 
     _invViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
-    godrayMat.uniforms.uInvViewProj.value.copy(_invViewProj);
-    godrayMat.uniforms.uCamPos.value.copy(camera.position);
-    renderer.setRenderTarget(godrayRT);
-    renderer.render(godrayScene, godrayCam);
 
-    postMat.uniforms.uWaterlineMix.value = Math.max(0.0, 1.0 - Math.abs(camera.position.y - SURFACE_Y) / 0.52);
+    // Stage 7: Altitude-gated volumetric godray skip when camera is above water!
+    if (!isCameraAbove) {
+      godrayMat.uniforms.uInvViewProj.value.copy(_invViewProj);
+      godrayMat.uniforms.uCamPos.value.copy(camera.position);
+      renderer.setRenderTarget(godrayRT);
+      renderer.render(godrayScene, godrayCam);
+    }
+
+    // Subsystem 11: World-space lens wetness charge (underwater/waterline) & smooth evaporation in air
+    const camWaveY = SURFACE_Y + fftOcean.sampleHeight(camera.position.x, camera.position.z, 0.95) * Math.min(1.8, Math.max(0.3, KELP_UNIFORMS.uCurrentStr.value));
+    if (camera.position.y < camWaveY + 0.25) {
+      lensWetness = Math.min(1.0, lensWetness + dt * 3.5);
+    } else {
+      lensWetness = Math.max(0.0, lensWetness - dt * 0.14);
+    }
+
+    postMat.uniforms.uInvViewProj.value.copy(_invViewProj);
+    postMat.uniforms.uLensWetness.value = lensWetness;
+    postMat.uniforms.uGodrayEnabled.value = isCameraAbove ? 0.0 : 1.0;
     renderer.setRenderTarget(null);
     renderer.render(postScene, postCam);
 
-    telemetry.drawCalls = mainDraws + 2;
+    telemetry.drawCalls = mainDraws + (isCameraAbove ? 1 : 2);
     telemetry.triangles = mainTris;
     telemetry.programs = renderer.info.programs ? renderer.info.programs.length : 0;
     telemetry.canvasPixels = renderer.domElement.width * renderer.domElement.height;
@@ -724,16 +986,23 @@ function initKelpForestScene() {
     frameCount++;
     const frameMs = dt * 1000;
     emaMs = emaMs * 0.94 + frameMs * 0.06;
-    if (isMobileDev && frameCount > 90 && frameCount % 60 === 0 && emaMs > 36.0 && curDpr > 0.65) {
-      curDpr = Math.max(0.65, curDpr - 0.06);
-      renderer.setPixelRatio(curDpr);
-      const w = container.clientWidth || window.innerWidth;
-      const h = container.clientHeight || window.innerHeight;
-      const nW = Math.max(1, Math.round(w * curDpr));
-      const nH = Math.max(1, Math.round(h * curDpr));
-      postRT.setSize(nW, nH);
-      godrayRT.setSize(Math.max(1, Math.round(nW * 0.5)), Math.max(1, Math.round(nH * 0.5)));
-      postMat.uniforms.uTexelSize.value.set(1.0 / nW, 1.0 / nH);
+    // Stage 7: Dynamic Resolution Scaling (DRS) with smooth downscale & recovery
+    if (isMobileDev && frameCount > 90 && frameCount % 60 === 0) {
+      let nextDpr = curDpr;
+      if (emaMs > 36.0 && curDpr > 0.65) nextDpr = Math.max(0.65, curDpr - 0.06);
+      else if (emaMs < 24.0 && curDpr < getBaseDpr()) nextDpr = Math.min(getBaseDpr(), curDpr + 0.05);
+      if (Math.abs(nextDpr - curDpr) > 0.005) {
+        curDpr = nextDpr;
+        renderer.setPixelRatio(curDpr);
+        const w = container.clientWidth || window.innerWidth;
+        const h = container.clientHeight || window.innerHeight;
+        const nW = Math.max(1, Math.round(w * curDpr));
+        const nH = Math.max(1, Math.round(h * curDpr));
+        refractRT.setSize(nW, nH);
+        postRT.setSize(nW, nH);
+        godrayRT.setSize(Math.max(1, Math.round(nW * 0.5)), Math.max(1, Math.round(nH * 0.5)));
+        postMat.uniforms.uTexelSize.value.set(1.0 / nW, 1.0 / nH);
+      }
     }
   }
 
