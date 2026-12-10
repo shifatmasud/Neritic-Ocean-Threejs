@@ -438,7 +438,8 @@ function initKelpForestScene() {
         // and evaluate the EXACT same 3D FFT surface as surfMesh! Zero duplicate
         // waterline, zero camera-Y trigger — air & water share ONE true seam!
         // =====================================================================
-        vec4 nearClip = uInvViewProj * vec4(vUv * 2.0 - 1.0, -1.0, 1.0);
+        // Evaluate dome-port glass plane at z_view = 0.24m (z_ndc = -0.6665, 4cm inside camera.near = 0.20m)
+        vec4 nearClip = uInvViewProj * vec4(vUv * 2.0 - 1.0, -0.6665, 1.0);
         vec3 nearPos = nearClip.xyz / max(nearClip.w, 1e-5);
 
         float waterDelta;
@@ -447,40 +448,43 @@ function initKelpForestScene() {
         } else if (nearPos.y < uSurfaceY - 2.4) {
           waterDelta = -3.0;
         } else {
+          // Exact C1-smooth 1:1 parity with surfMesh (NOAA FFT smooth + 6-train Gerstner + 1-step horizontal pre-inversion!)
           float hFade = clamp(uCurrentStr, 0.3, 1.8);
-          vec3 wNear0 = sampleNoaaFftOcean(nearPos.xz, 1.0);
-          vec2 preXZ  = nearPos.xz + wNear0.yz * 0.82 * hFade;
-          vec3 wNear  = sampleNoaaFftOcean(preXZ, 1.0);
-          float waterY = uSurfaceY + wNear.x * 1.48 * hFade;
+          vec3 w0 = sampleNoaaFftOceanSmooth(nearPos.xz);
+          GerstnerResult g0 = evalGerstnerGravityWaves(nearPos.xz, uTime, 0.96 * hFade, 0.25);
+          vec2 preXZ = nearPos.xz - (-w0.yz * 0.72 * hFade + g0.disp.xz);
+          vec3 w1 = sampleNoaaFftOceanSmooth(preXZ);
+          GerstnerResult g1 = evalGerstnerGravityWaves(preXZ, uTime, 0.96 * hFade, 0.25);
+          float waterY = uSurfaceY + w1.x * 1.15 * hFade + g1.disp.y;
           waterDelta = nearPos.y - waterY;
         }
 
-        // Organic multi-frequency capillary wave undulation right along the glass contact line (breaks any ruler straightness!)
-        float capMicro = (abs(waterDelta) < 0.045)
-          ? (sin(nearPos.x * 16.0 + nearPos.z * 11.0 + uTime * 2.2) * 0.0038
-           + sin(nearPos.x * 37.0 - nearPos.z * 29.0 - uTime * 3.4) * 0.0019
-           + sin(nearPos.x * 74.0 + nearPos.z * 53.0 + uTime * 4.8) * 0.00085)
+        // Subtle organic capillary tension ripple strictly along the acrylic dome-port glass contact line
+        float capMicro = (abs(waterDelta) < 0.035)
+          ? (sin(nearPos.x * 14.0 + nearPos.z * 9.0 + uTime * 2.0) * 0.0022
+           + sin(nearPos.x * 31.0 - nearPos.z * 23.0 - uTime * 3.1) * 0.0011)
           : 0.0;
         float wd = waterDelta + capMicro;
 
-        // Razor-thin physically refractive wet glass dome-port meniscus (~1.0-1.4mm)
-        float localThick = 0.0024 + 0.0007 * (0.5 + 0.5 * sin(nearPos.x * 22.0 - nearPos.z * 16.0 + uTime * 2.4));
-        float submergedPx   = smoothstep(0.0032, -0.0032, wd);
-        float meniscusPrism = exp(-pow(wd / (localThick * 1.35), 2.0));
-        float meniscusCore  = exp(-pow(wd / (localThick * 0.62), 2.0));
+        // Crisp translucent acrylic dome-port meniscus (~2mm glass adhesion ribbon, smooth optical S-curve bend)
+        float localThick = 0.0022 + 0.0005 * (0.5 + 0.5 * sin(nearPos.x * 18.0 - nearPos.z * 14.0 + uTime * 2.1));
+        float submergedPx   = smoothstep(0.0018, -0.0018, wd);
+        float meniscusPrism = exp(-pow(wd / (localThick * 1.45), 2.0));
+        float meniscusCore  = exp(-pow(wd / (localThick * 0.55), 2.0));
         float airMask = 1.0 - submergedPx;
 
-        // 1. Waterline Optical Distortion: tight capillary glass-refraction right along the wet seam
+        // 1. Waterline Optical Distortion: smooth convex glass-water refraction pinch hugging the exact wave contour
         vec2 sampleUv = vUv;
         vec2 mDir = vec2(0.0, 1.0);
         if (meniscusPrism > 0.005) {
           vec2 mGrad = vec2(dFdx(wd), dFdy(wd));
           float gLen = length(mGrad);
           if (gLen > 1e-6) mDir = mGrad / gLen;
-          float prismWave = sin(clamp(wd / (localThick * 1.6), -1.0, 1.0) * 1.570796);
-          float refractAmt = prismWave * meniscusPrism * 0.019;
+          // Smooth S-curve optical bend pulls air slightly down & water slightly up into the glass adhesion line
+          float sCurve = sin(clamp(wd / (localThick * 1.75), -1.0, 1.0) * 1.570796);
+          float refractAmt = sCurve * meniscusPrism * 0.013;
           vec2 mTan = vec2(-mDir.y, mDir.x);
-          float tanRipple = sin(nearPos.x * 52.0 + uTime * 3.6) * meniscusCore * 0.0028;
+          float tanRipple = sin(nearPos.x * 38.0 + uTime * 2.8) * meniscusCore * 0.0012;
           sampleUv += mDir * refractAmt + mTan * tanRipple;
         }
 
@@ -503,6 +507,13 @@ function initKelpForestScene() {
 
         // 4. Underwater Depth of Field (tDepth-driven optical bokeh, strictly masked to submergedPx)
         float rawDepth = texture(tDepth, sampleUv).r;
+        // Seal any sub-centimeter near-plane sky crack on coarser mobile ocean mesh strictly at the waterline seam
+        if (rawDepth >= 0.9990 && wd > -0.005 && wd < 0.020 && vUv.y < 0.62) {
+          vec2 sealUv = clamp(vec2(sampleUv.x, sampleUv.y + 0.026), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5);
+          if (texture(tDepth, sealUv).r < 0.9990) {
+            col = texture(tDiffuse, sealUv).rgb;
+          }
+        }
         if (submergedPx > 0.02 && rawDepth < 0.9995) {
           float linDepth = linearizeDepth(rawDepth);
           float farCoc  = smoothstep(22.0, 72.0, linDepth) * 0.85;
@@ -576,15 +587,14 @@ function initKelpForestScene() {
           col += (raySum / max(wSum, 1e-4)) * submergedPx * smoothstep(-0.004, -0.032, wd);
         }
 
-        // Razor-thin translucent dome-port meniscus (ZERO rubber tube! Subtle dark refractive film + crisp micro-glints):
+        // Photorealistic translucent dome-port glass meniscus: dark-aqua TIR core + delicate broken specular catchlight (zero neon bar!)
         if (meniscusPrism > 0.005) {
-          float darkTirCore = exp(-pow((wd + 0.00015) / (localThick * 0.58), 2.0));
-          float glintBreak  = pow(0.5 + 0.5 * sin(nearPos.x * 34.0 + nearPos.z * 23.0 + uTime * 2.9), 5.0);
-          float brokenSpec  = exp(-pow((wd - localThick * 0.45) / (localThick * 0.28), 2.0)) * glintBreak;
-          float causticEdge = exp(-pow((wd + localThick * 0.55) / (localThick * 0.38), 2.0)) * (0.35 + 0.65 * glintBreak);
-          col = mix(col, col * vec3(0.12, 0.34, 0.36), darkTirCore * 0.34);
-          col += vec3(0.96, 0.99, 1.00) * brokenSpec * 0.44;
-          col += vec3(0.10, 0.46, 0.48) * causticEdge * 0.22;
+          float upperLip    = exp(-pow((wd - localThick * 0.48) / (localThick * 0.22), 2.0));
+          float lowerTir    = exp(-pow((wd + localThick * 0.12) / (localThick * 0.52), 2.0));
+          float glintMod    = pow(max(0.5 + 0.5 * sin(nearPos.x * 24.0 + nearPos.z * 17.0 + uTime * 2.3), 1e-4), 4.0);
+          col = mix(col, col * vec3(0.28, 0.58, 0.64), lowerTir * 0.46);
+          col += vec3(0.86, 0.96, 0.99) * upperLip * (0.09 + 0.26 * glintMod);
+          col += vec3(0.12, 0.52, 0.58) * lowerTir * 0.08;
         }
 
         // Subtle sunlit specular glints on air-side lens droplets
@@ -616,18 +626,25 @@ function initKelpForestScene() {
   postScene.add(postQuad);
 
   let camAnim = null;
+  let activePreset = 'corridor';
+  function getSplitTargetYs(px, pz, tSec) {
+    const cur = KELP_UNIFORMS.uCurrentStr.value;
+    // Sample exact wave height right at the dome-port glass plane (z - 0.24) for a true 48/52 split!
+    const liveY = SURFACE_Y + fftOcean.sampleTotalHeight(px, pz - 0.24, tSec, cur);
+    return { posY: liveY + 0.004, lookY: liveY - 1.45 };
+  }
   function setCameraPreset(key, instant = false) {
     const p = CAMERA_PRESETS[key];
     if (!p) return;
+    activePreset = key;
     reflDirty = true;
     let targetPosY = p.pos[1];
     let targetLookY = p.target[1];
     if (key === 'split') {
-      const hScale = Math.min(1.8, Math.max(0.3, KELP_UNIFORMS.uCurrentStr.value));
-      const liveY = SURFACE_Y + fftOcean.sampleHeight(p.pos[0], p.pos[2], 0.95) * hScale;
-      targetPosY = liveY + 0.07;
-      targetLookY = liveY - 0.12;
-      lensWetness = 0.82;
+      const sy = getSplitTargetYs(p.pos[0], p.pos[2], KELP_UNIFORMS.uTime.value);
+      targetPosY = sy.posY;
+      targetLookY = sy.lookY;
+      lensWetness = 0.72;
     } else if (instant && p.pos[1] > SURFACE_Y + 1.0) {
       lensWetness = 0.0;
     }
@@ -642,9 +659,9 @@ function initKelpForestScene() {
     camAnim = {
       t: 0,
       fromPos: camera.position.clone(),
-      toPos: new THREE.Vector3(...p.pos),
+      toPos: new THREE.Vector3(p.pos[0], targetPosY, p.pos[2]),
       fromTgt: controls.target.clone(),
-      toTgt: new THREE.Vector3(...p.target),
+      toTgt: new THREE.Vector3(p.target[0], targetLookY, p.target[2]),
     };
   }
 
@@ -837,7 +854,17 @@ function initKelpForestScene() {
     programs: 0,
     canvasPixels: rtW * rtH,
     setPreset: (k) => setCameraPreset(k, true),
-    setTime: (t) => { elapsed = t; KELP_UNIFORMS.uTime.value = t; fftOcean.update(t); gpgpuSpray.update(0.033, t); },
+    setTime: (t) => {
+      elapsed = t; KELP_UNIFORMS.uTime.value = t; fftOcean.update(t); gpgpuSpray.update(0.033, t);
+      if (activePreset === 'split' && orbitLocked) {
+        const p = CAMERA_PRESETS.split;
+        const sy = getSplitTargetYs(p.pos[0], p.pos[2], t);
+        camera.position.y = sy.posY;
+        controls.target.y = sy.lookY;
+        camera.lookAt(p.target[0], sy.lookY, p.target[2]);
+        controls.update();
+      }
+    },
     setSunArc: (t) => {
       const dx = (t - 0.5) * 1.15;
       const dy = 0.24 + Math.sin(t * Math.PI) * 0.70;
@@ -877,6 +904,12 @@ function initKelpForestScene() {
       controls.target.lerpVectors(camAnim.fromTgt, camAnim.toTgt, s);
       if (camAnim.t >= 1.0) camAnim = null;
     }
+    if (activePreset === 'split' && orbitLocked && !camAnim) {
+      const p = CAMERA_PRESETS.split;
+      const sy = getSplitTargetYs(p.pos[0], p.pos[2], elapsed);
+      camera.position.y = sy.posY;
+      controls.target.y = sy.lookY;
+    }
     controls.update();
 
     // Stage 7: Altitude-gated reflection skip (skip underwater TIR planar pass when camera is above water!)
@@ -907,6 +940,12 @@ function initKelpForestScene() {
     }
 
     const needRefractPass = camera.position.y > SURFACE_Y - 1.25;
+    camera.updateMatrixWorld();
+    _invViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
+    if (waterAndRays.surfMesh && waterAndRays.surfMesh.material.uniforms.uInvViewProj) {
+      waterAndRays.surfMesh.material.uniforms.uInvViewProj.value.copy(_invViewProj);
+    }
+
     let mainDraws = 0, mainTris = 0;
     if (needRefractPass) {
       renderer.setRenderTarget(refractRT);
@@ -949,7 +988,7 @@ function initKelpForestScene() {
     }
 
     // Subsystem 11: World-space lens wetness charge (underwater/waterline) & smooth evaporation in air
-    const camWaveY = SURFACE_Y + fftOcean.sampleHeight(camera.position.x, camera.position.z, 0.95) * Math.min(1.8, Math.max(0.3, KELP_UNIFORMS.uCurrentStr.value));
+    const camWaveY = SURFACE_Y + fftOcean.sampleTotalHeight(camera.position.x, camera.position.z, elapsed, KELP_UNIFORMS.uCurrentStr.value);
     if (camera.position.y < camWaveY + 0.25) {
       lensWetness = Math.min(1.0, lensWetness + dt * 3.5);
     } else {

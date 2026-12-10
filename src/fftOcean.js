@@ -297,8 +297,8 @@ export class NoaaFFTOcean {
 
   _sampleBilinearHeight(u, v) {
     const N = this.N;
-    const fx = (u - Math.floor(u)) * N;
-    const fz = (v - Math.floor(v)) * N;
+    const fx = ((u - Math.floor(u)) * N - 0.5 + N) % N;
+    const fz = ((v - Math.floor(v)) * N - 0.5 + N) % N;
     const x0 = Math.floor(fx) % N;
     const z0 = Math.floor(fz) % N;
     const x1 = (x0 + 1) % N;
@@ -313,6 +313,83 @@ export class NoaaFFTOcean {
     const hx0 = h00 + (h10 - h00) * tx;
     const hx1 = h01 + (h11 - h01) * tx;
     return hx0 + (hx1 - hx0) * tz;
+  }
+
+  _sampleBilinearRGB(u, v) {
+    const N = this.N;
+    const fx = (u - Math.floor(u)) * N;
+    const fz = (v - Math.floor(v)) * N;
+    const x0 = Math.floor(fx) % N;
+    const z0 = Math.floor(fz) % N;
+    const x1 = (x0 + 1) % N;
+    const z1 = (z0 + 1) % N;
+    const tx = fx - Math.floor(fx);
+    const tz = fz - Math.floor(fz);
+    const d = this.texData;
+    const i00 = (z0 * N + x0) * 4, i10 = (z0 * N + x1) * 4;
+    const i01 = (z1 * N + x0) * 4, i11 = (z1 * N + x1) * 4;
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const r = lerp(lerp(d[i00],     d[i10],     tx), lerp(d[i01],     d[i11],     tx), tz);
+    const g = lerp(lerp(d[i00 + 1], d[i10 + 1], tx), lerp(d[i01 + 1], d[i11 + 1], tx), tz);
+    const b = lerp(lerp(d[i00 + 2], d[i10 + 2], tx), lerp(d[i01 + 2], d[i11 + 2], tx), tz);
+    return [r, g, b];
+  }
+
+  sampleExactFft(x, z, waveScale = 1.12) {
+    const wx = Math.sin(z * 0.019 + x * 0.011) * 2.2;
+    const wz = Math.cos(x * 0.017 - z * 0.013) * 2.2;
+    const macroGust = 0.86 + 0.28 * (0.5 + 0.5 * Math.sin(x * 0.016 - z * 0.022 + 0.6) * Math.cos(x * 0.011 + z * 0.017));
+    const s1 = this._sampleBilinearRGB((x + wx) / this.L, (z + wz) / this.L);
+    const x2 = x - wx * 0.65, z2 = z - wz * 0.65;
+    const r2x = 0.7986355 * x2 + 0.6018150 * z2;
+    const r2z = -0.6018150 * x2 + 0.7986355 * z2;
+    const s2 = this._sampleBilinearRGB(r2x / this.L2 + 0.37, r2z / this.L2 + 0.61);
+    const r3x = 0.9205048 * x - 0.3907311 * z;
+    const r3z = 0.3907311 * x + 0.9205048 * z;
+    const s3 = this._sampleBilinearRGB(r3x / this.L3 + 0.71, r3z / this.L3 + 0.19);
+    const h = (s1[0] * 0.74 + s2[0] * 0.42) * waveScale * macroGust + s3[0] * 0.24 * waveScale;
+    const g2Ratio = 0.42 * (this.L / this.L2);
+    const g3Ratio = 0.135 * (this.L / this.L3);
+    const gx = ((s1[1] * 0.74 + (0.7986355 * s2[1] - 0.6018150 * s2[2]) * g2Ratio) * macroGust
+              + (0.9205048 * s3[1] + 0.3907311 * s3[2]) * g3Ratio) * waveScale;
+    const gz = ((s1[2] * 0.74 + (0.6018150 * s2[1] + 0.7986355 * s2[2]) * g2Ratio) * macroGust
+              + (-0.3907311 * s3[1] + 0.9205048 * s3[2]) * g3Ratio) * waveScale;
+    return [h, gx, gz];
+  }
+
+  sampleGerstnerDisp(x, z, tSec, scale) {
+    const W = [
+      [ 0.16,  0.987, 34.0, 0.38, 0.68],
+      [-0.44,  0.898, 21.5, 0.26, 0.62],
+      [ 0.38,  0.925, 11.8, 0.16, 0.58],
+      [-0.29,  0.957,  6.4, 0.092, 0.52],
+      [ 0.51,  0.860,  3.6, 0.052, 0.46],
+      [-0.18,  0.984,  2.1, 0.030, 0.40],
+    ];
+    let dx = 0, dy = 0, dz = 0;
+    for (let i = 0; i < 6; i++) {
+      const [dirX, dirZ, lam, amp, Q] = W[i];
+      const k = 6.2831853 / lam;
+      const A = amp * scale;
+      const om = Math.sqrt(9.81 * k * Math.tanh(k * 15.2));
+      const ph = (dirX * x + dirZ * z) * k - om * tSec + i * 1.73;
+      const c = Math.cos(ph), s = Math.sin(ph);
+      dx -= Q * A * dirX * s;
+      dz -= Q * A * dirZ * s;
+      dy += A * c;
+    }
+    return [dx, dy, dz];
+  }
+
+  sampleTotalHeight(x, z, tSec, currentStr = 1.0) {
+    const hFade = Math.min(1.8, Math.max(0.3, currentStr));
+    const w0 = this.sampleExactFft(x, z, 1.12);
+    const g0 = this.sampleGerstnerDisp(x, z, tSec, 0.96 * hFade);
+    const preX = x - (-w0[1] * 0.72 * hFade + g0[0]);
+    const preZ = z - (-w0[2] * 0.72 * hFade + g0[2]);
+    const w1 = this.sampleExactFft(preX, preZ, 1.12);
+    const g1 = this.sampleGerstnerDisp(preX, preZ, tSec, 0.96 * hFade);
+    return w1[0] * 1.15 * hFade + g1[1];
   }
 
   sampleHeight(x, z, waveScale = 1.0) {
@@ -392,6 +469,38 @@ export const FFT_OCEAN_GLSL = /* glsl */ `
       grad += g3;
     }
 
+    return vec3(h, grad.x * uWaveScale, grad.y * uWaveScale);
+  }
+
+  // C1-smooth cubic-Hermite texel interpolation for dome-port near-plane meniscus (eliminates C0 bilinear V-kinks at 0 extra taps!)
+  vec2 smoothFftUv(vec2 uv) {
+    vec2 texN = vec2(textureSize(uFftOcean, 0));
+    vec2 p = uv * texN - 0.5;
+    vec2 i = floor(p);
+    vec2 f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    return (i + 0.5 + f) / texN;
+  }
+
+  vec3 sampleNoaaFftOceanSmooth(vec2 xz) {
+    vec2 warp = vec2(
+      sin(xz.y * 0.019 + xz.x * 0.011),
+      cos(xz.x * 0.017 - xz.y * 0.013)
+    ) * 2.2;
+    vec2 wXZ = xz + warp;
+    float macroGust = 0.86 + 0.28 * (0.5 + 0.5 * sin(xz.x * 0.016 - xz.y * 0.022 + 0.6) * cos(xz.x * 0.011 + xz.y * 0.017));
+    const mat2 R2  = mat2(0.7986355, -0.6018150, 0.6018150, 0.7986355);
+    const mat2 R2T = mat2(0.7986355,  0.6018150,-0.6018150, 0.7986355);
+    const mat2 R3  = mat2(0.9205048,  0.3907311,-0.3907311, 0.9205048);
+    const mat2 R3T = mat2(0.9205048, -0.3907311, 0.3907311, 0.9205048);
+    vec4 s1 = texture(uFftOcean, smoothFftUv(wXZ / uFftDomains.x));
+    vec4 s2 = texture(uFftOcean, smoothFftUv((R2 * (xz - warp * 0.65)) / uFftDomains.y + vec2(0.37, 0.61)));
+    vec4 s3 = texture(uFftOcean, smoothFftUv((R3 * xz) / uFftDomains.z + vec2(0.71, 0.19)));
+    float h = (s1.r * 0.74 + s2.r * 0.42) * uWaveScale * macroGust + s3.r * 0.24 * uWaveScale;
+    vec2 g1 = s1.gb * 0.74;
+    vec2 g2 = (R2T * s2.gb) * (0.42 * (uFftDomains.x / uFftDomains.y));
+    vec2 g3 = (R3T * s3.gb) * (0.135 * (uFftDomains.x / uFftDomains.z));
+    vec2 grad = (g1 + g2) * macroGust + g3;
     return vec3(h, grad.x * uWaveScale, grad.y * uWaveScale);
   }
 

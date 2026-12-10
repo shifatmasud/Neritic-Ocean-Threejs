@@ -136,8 +136,8 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
   for (let i = 0; i < pos.count; i++) {
     const nx = pos.getX(i) / (OCEAN_SIZE * 0.5);
     const nz = pos.getZ(i) / (OCEAN_SIZE * 0.5);
-    const x = Math.sign(nx) * Math.pow(Math.abs(nx), 2.35) * (OCEAN_SIZE * 0.5);
-    const z = Math.sign(nz) * Math.pow(Math.abs(nz), 2.35) * (OCEAN_SIZE * 0.5);
+    const x = Math.sign(nx) * Math.pow(Math.abs(nx), 2.75) * (OCEAN_SIZE * 0.5);
+    const z = Math.sign(nz) * Math.pow(Math.abs(nz), 2.75) * (OCEAN_SIZE * 0.5);
     pos.setX(i, x);
     pos.setY(i, SURFACE_Y);
     pos.setZ(i, z);
@@ -158,6 +158,7 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
       tUnderwaterRefl: { value: underwaterReflTex },
       uReflMatrix:     { value: new THREE.Matrix4() },
       uHasRefl:        { value: underwaterReflTex ? 1.0 : 0.0 },
+      uInvViewProj:    { value: new THREE.Matrix4() },
       uWaterSim:       { value: waterSimTex },
       uSimBounds:      { value: simBounds },
       uHasSim:         { value: waterSimTex ? 1.0 : 0.0 },
@@ -187,7 +188,7 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
 
       void main() {
         // Keep the ultra-dense inner mesh core centered on the camera (zero split-view near-plane clip!)
-        vec2 camSnap = floor(cameraPosition.xz * 0.5) * 2.0;
+        vec2 camSnap = floor(cameraPosition.xz * 4.0) * 0.25;
         vec3 p = vec3(position.x + camSnap.x, position.y, position.z + camSnap.y);
         float distCam = length(p.xz - cameraPosition.xz);
         float hFade = (1.0 - smoothstep(62.0, 225.0, distCam)) * clamp(uCurrentStr, 0.3, 1.8);
@@ -225,6 +226,8 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
 
       uniform sampler2D tUnderwaterRefl;
       uniform float uHasRefl;
+      uniform mat4 uInvViewProj;
+      uniform float uCurrentStr;
       uniform float uSurfaceY;
       uniform sampler2D uWaterSim;
       uniform float uHasSim;
@@ -300,6 +303,27 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
         // PATH A: AIR-FACING TOP SIDE — CLEAN CARIBBEAN OPTICS & BACKLIT SSS
         // Zero fake albedo textures, zero normal-map textures, zero noise normals!
         // =====================================================================
+        // Exact pixel-locked dome-port split clip: zero circular polygon holes, zero top-surface bleed below meniscus!
+        if (abs(cameraPosition.y - uSurfaceY) < 1.35) {
+          vec2 clipNdc = vClipPos.xy / max(vClipPos.w, 1e-5);
+          // Evaluate dome-port glass plane at z_view = 0.24m (z_ndc = -0.6665, 4cm inside near=0.20m) so hardware near-clip never opens a sky crack!
+          vec4 nearClip = uInvViewProj * vec4(clipNdc, -0.6665, 1.0);
+          vec3 nearPos = nearClip.xyz / max(nearClip.w, 1e-5);
+          float hFadeN0 = clamp(uCurrentStr, 0.3, 1.8);
+          vec3 wn0 = sampleNoaaFftOceanSmooth(nearPos.xz);
+          GerstnerResult gn0 = evalGerstnerGravityWaves(nearPos.xz, uTime, 0.96 * hFadeN0, 0.25);
+          vec2 preXZ0 = nearPos.xz - (-wn0.yz * 0.72 * hFadeN0 + gn0.disp.xz);
+          vec3 wn1 = sampleNoaaFftOceanSmooth(preXZ0);
+          GerstnerResult gn1 = evalGerstnerGravityWaves(preXZ0, uTime, 0.96 * hFadeN0, 0.25);
+          float nearWaterY = uSurfaceY + wn1.x * 1.15 * hFadeN0 + gn1.disp.y;
+          float nearDelta = nearPos.y - nearWaterY;
+          // Underwater half of dome port: never draw air-side top surface, and never draw trough-bridging near backface below lens!
+          if (nearDelta < -0.0025 && renderAbove) discard;
+          if (nearDelta < -0.001 && !renderAbove && (vWorldPos.y < nearPos.y + 0.06 || dist < 1.8)) discard;
+          // Air half of dome port: never draw underwater underside surface above the meniscus!
+          if (nearDelta > 0.001 && !renderAbove) discard;
+        }
+
         if (renderAbove) {
           // =====================================================================
           // PASS 12: CARIBBEAN JEWEL-TONE OPTICS + CREST NORMAL MAPPING & LACY FOAM
@@ -540,8 +564,7 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
         // =====================================================================
         // PATH B: PHOTOREALISTIC UNDERWATER SURFACE FROM BELOW (PASS 21)
         // =====================================================================
-        // Prevent coarse near-camera water-mesh triangles from clipping below the dome-port meniscus in split view
-        if (abs(cameraPosition.y - uSurfaceY) < 1.25 && dist < 1.35) discard;
+        // Underside near-plane clipping is now handled cleanly by the exact dome-port nearDelta test above.
         float hFadeN   = 1.0 - smoothstep(42.0, 120.0, dist);
         float medWN    = 1.0 - smoothstep(26.0, 92.0, dist);
         float fragFftB = 1.0 - smoothstep(58.0, 78.0, dist);
