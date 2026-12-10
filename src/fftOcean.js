@@ -120,7 +120,14 @@ export class NoaaFFTOcean {
     this._rowIm = new Float32Array(N);
 
     this.texData = new Float32Array(NN * 4);
-    this.texture = new THREE.DataTexture(this.texData, N, N, THREE.RGBAFormat, THREE.FloatType);
+    // Stage 7: Packed RGBA16F displacement (halves FFT upload bandwidth & GPU texture RAM!)
+    this.useHalfFloat = typeof THREE.DataUtils?.toHalfFloat === 'function' && typeof THREE.HalfFloatType !== 'undefined';
+    this.halfData = this.useHalfFloat ? new Uint16Array(NN * 4) : null;
+    this.texture = new THREE.DataTexture(
+      this.useHalfFloat ? this.halfData : this.texData,
+      N, N, THREE.RGBAFormat,
+      this.useHalfFloat ? THREE.HalfFloatType : THREE.FloatType
+    );
     this.texture.wrapS = THREE.RepeatWrapping;
     this.texture.wrapT = THREE.RepeatWrapping;
     this.texture.minFilter = THREE.LinearFilter;
@@ -266,12 +273,24 @@ export class NoaaFFTOcean {
     this._ifft2d(szRe, szIm);
 
     const out = this.texData;
+    const hf = this.halfData;
+    const toHalf = this.useHalfFloat ? THREE.DataUtils.toHalfFloat : null;
     for (let i = 0; i < NN; i++) {
       const o4 = i * 4;
-      out[o4]     = hRe[i];
-      out[o4 + 1] = sxRe[i];
-      out[o4 + 2] = szRe[i];
-      out[o4 + 3] = Math.min(1.0, Math.max(0.0, hRe[i] * 1.4 + 0.5));
+      const h = hRe[i];
+      const sx = sxRe[i];
+      const sz = szRe[i];
+      const a = Math.min(1.0, Math.max(0.0, h * 1.4 + 0.5));
+      out[o4]     = h;
+      out[o4 + 1] = sx;
+      out[o4 + 2] = sz;
+      out[o4 + 3] = a;
+      if (hf) {
+        hf[o4]     = toHalf(h);
+        hf[o4 + 1] = toHalf(sx);
+        hf[o4 + 2] = toHalf(sz);
+        hf[o4 + 3] = toHalf(a);
+      }
     }
     this.texture.needsUpdate = true;
   }
@@ -342,20 +361,28 @@ export const FFT_OCEAN_GLSL = /* glsl */ `
   uniform vec3 uFftDomains; // (92.0, 53.7, 16.8)
 
   vec3 sampleNoaaFftOcean(vec2 xz, float medWeight) {
-    vec2 uv1 = xz / uFftDomains.x;
+    // Stage 7: Domain-warped anti-tiling + macro swell/wind-gust modulation (breaks aerial periodicity!)
+    vec2 warp = vec2(
+      sin(xz.y * 0.019 + xz.x * 0.011),
+      cos(xz.x * 0.017 - xz.y * 0.013)
+    ) * 2.2;
+    vec2 wXZ = xz + warp;
+    float macroGust = 0.86 + 0.28 * (0.5 + 0.5 * sin(xz.x * 0.016 - xz.y * 0.022 + 0.6) * cos(xz.x * 0.011 + xz.y * 0.017));
+
+    vec2 uv1 = wXZ / uFftDomains.x;
     const mat2 R2  = mat2(0.7986355, -0.6018150, 0.6018150, 0.7986355);  // +37 deg
     const mat2 R2T = mat2(0.7986355,  0.6018150,-0.6018150, 0.7986355);
     const mat2 R3  = mat2(0.9205048,  0.3907311,-0.3907311, 0.9205048);  // -23 deg
     const mat2 R3T = mat2(0.9205048, -0.3907311, 0.3907311, 0.9205048);
 
-    vec2 uv2 = (R2 * xz) / uFftDomains.y + vec2(0.37, 0.61);
+    vec2 uv2 = (R2 * (xz - warp * 0.65)) / uFftDomains.y + vec2(0.37, 0.61);
     vec4 s1 = texture(uFftOcean, uv1);
     vec4 s2 = texture(uFftOcean, uv2);
 
-    float h = (s1.r * 0.70 + s2.r * 0.30) * uWaveScale;
+    float h = (s1.r * 0.70 + s2.r * 0.30) * uWaveScale * macroGust;
     vec2 g1 = s1.gb * 0.70;
     vec2 g2 = (R2T * s2.gb) * (0.30 * (uFftDomains.x / uFftDomains.y));
-    vec2 grad = g1 + g2;
+    vec2 grad = (g1 + g2) * macroGust;
 
     if (medWeight > 0.01) {
       vec2 uv3 = (R3 * xz) / uFftDomains.z + vec2(0.71, 0.19);
@@ -367,4 +394,5 @@ export const FFT_OCEAN_GLSL = /* glsl */ `
 
     return vec3(h, grad.x * uWaveScale, grad.y * uWaveScale);
   }
+
 `;

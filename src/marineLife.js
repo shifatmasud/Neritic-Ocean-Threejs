@@ -44,7 +44,7 @@ export function createMarineLife() {
   // -----------------------------------------------------------------------
   // 1. 1,150 PYRAMID SILVER FISH — REAL-LIFE COHESIVE CURVY 3D LOOP PATH!
   // -----------------------------------------------------------------------
-  const fishCount = 1150;
+  const fishCount = 760;
   const fishGeo = createPyramidFishGeometry();
   const fishPathArr = new Float32Array(fishCount * 4);
   const fishAnimArr = new Float32Array(fishCount * 4);
@@ -133,12 +133,12 @@ export function createMarineLife() {
         vec3 sunCol = evalBeerSun(vWorldPos.y);
         vec3 H = normalize(sunDir + V);
 
-        vec3 dorsalCol   = vec3(0.05, 0.18, 0.22);
-        vec3 silverFlank = vec3(0.46, 0.66, 0.70);
+        vec3 dorsalCol   = vec3(0.015, 0.055, 0.082);
+        vec3 silverFlank = vec3(0.30, 0.44, 0.48);
         vec3 albedo = mix(silverFlank, dorsalCol, smoothstep(-0.02, 0.04, vLocalY));
 
         float NdotL = max(dot(N, sunDir), 0.0);
-        float spec = pow(max(dot(N, H), 0.0), 26.0) * 1.55;
+        float spec = pow(max(dot(N, H), 0.0), 56.0) * 1.15;
 
         BakedGISample gi = sampleBakedGI(vWorldPos, N);
         float giSun = mix(0.36, 1.12, gi.sunTrans);
@@ -147,7 +147,7 @@ export function createMarineLife() {
                  + sunCol * vec3(0.92, 1.00, 1.00) * spec * giSun * uSunIntensity;
 
         vec3 fogged = applyUnderwaterFog(lit, vWorldPos, cameraPosition);
-        fragColor = vec4(mix(lit, fogged, 0.84), 1.0);
+        fragColor = vec4(mix(lit, fogged, 0.96), 1.0);
       }
     `,
   });
@@ -248,7 +248,7 @@ export function createMarineLife() {
         vec3 col = mix(vec3(0.08, 0.28, 0.30), vec3(1.0, 1.0, 1.0), clamp(upperArc * 1.5 + pinpoint * 2.4 + rim * 0.72, 0.0, 1.0));
         col *= (1.0 - lowerDark * 0.55);
 
-        float alpha = clamp(0.14 + rim * 0.94 + pinpoint * 1.0, 0.0, 0.98);
+        float alpha = clamp(0.04 + rim * 0.36 + pinpoint * 0.78, 0.0, 0.62);
         alpha *= smoothstep(0.4, 1.2, vWorldPos.y) * smoothstep(10.2, 8.8, vWorldPos.y);
         fragColor = vec4(col * uSunIntensity, alpha);
       }
@@ -257,8 +257,8 @@ export function createMarineLife() {
 
   const bubbleInst = new THREE.InstancedMesh(bubbleGeo, bubbleMat, bubbleCount);
   const emitters = [
-    { x: -2.05, z: 7.4, spread: 0.22 },
-    { x:  2.25, z: 6.8, spread: 0.22 },
+    { x: -2.05, z: 7.4, spread: 0.72 },
+    { x:  2.25, z: 6.8, spread: 0.72 },
     { x: -1.65, z: -2.0, spread: 0.32 },
     { x:  1.95, z: -5.5, spread: 0.32 },
   ];
@@ -272,7 +272,7 @@ export function createMarineLife() {
       em.z + (rng() - 0.5) * em.spread
     );
     dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(r * 1.06, r * 0.88, r * 1.06);
+    dummy.scale.set(r * 0.44, r * 0.38, r * 0.44);
     dummy.updateMatrix();
     bubbleInst.setMatrixAt(i, dummy.matrix);
 
@@ -338,7 +338,7 @@ export function createMarineLife() {
       void main() {
         float d = length(gl_PointCoord - vec2(0.5)) * 2.0;
         float soft = exp(-d * d * 3.6);
-        fragColor = vec4(vec3(0.80, 0.98, 0.92) * soft * vAlpha, 1.0);
+        fragColor = vec4(vec3(0.76, 0.94, 0.86) * (soft * soft) * vAlpha * 1.15, 1.0);
       }
     `,
   });
