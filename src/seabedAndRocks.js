@@ -95,30 +95,39 @@ export function createSeabedAndRocks(stalks = []) {
         vec3 sandFine = texture(tSandColor, fineUv).rgb;
         vec3 sandMid  = texture(tSandColor, midUv + vec2(0.37, 0.61)).rgb;
 
-        // Dual-scale real AmbientCG Ground054 fine granular sand (ZERO blocky square pixels!)
-        vec3 sandUltra = texture(tSandColor, vWorldPos.xz * 2.65).rgb;
-        vec3 warmSand   = vec3(0.95, 0.88, 0.68);
-        vec3 shadedBank = vec3(0.36, 0.46, 0.38);
+        // Dual-scale real AmbientCG Ground054 fine granular sand + shell-hash grit
+        vec3 sandUltra = texture(tSandColor, vWorldPos.xz * 2.85).rgb;
+        float gritSpeck = sgNoise2(vWorldPos.xz * 14.5);
+        float siltNoise = sgNoise2(vWorldPos.xz * 0.42 + vec2(4.2, -1.9));
+        vec3 warmSand   = vec3(0.84, 0.76, 0.56);
+        vec3 troughSilt = vec3(0.46, 0.44, 0.32);
+        vec3 shadedBank = vec3(0.24, 0.32, 0.24);
 
-        float cx = sin(vWorldPos.z * 0.055 + 0.35) * 0.75 + cos(vWorldPos.z * 0.028) * 0.25;
-        float distFromPath = abs(vWorldPos.x - cx);
-        float bankMask = smoothstep(1.6, 5.4, distFromPath);
+        float cx = sin(vWorldPos.z * 0.085 + 0.45) * 1.85 + cos(vWorldPos.z * 0.042 - 0.8) * 0.95;
+        float distFromPath = abs(vWorldPos.x - cx + (siltNoise - 0.5) * 2.4);
+        float bankMask = smoothstep(1.3, 5.2, distFromPath);
 
-        float canopyShadow = 1.0 - bankMask * 0.44;
-        float dapple = 0.74 + 0.26 * sin(vWorldPos.x * 0.92 + uTime * 0.25) * cos(vWorldPos.z * 0.68 - uTime * 0.20);
+        // Asymmetric wave-current sand ripples (warm sunlit crests + organic silt in troughs)
+        float rippleWarp = sin(vWorldPos.x * 0.68 + vWorldPos.z * 0.16) * 1.6 + siltNoise * 1.9;
+        float ripplePh = vWorldPos.z * 3.35 + rippleWarp;
+        float rippleCrest = smoothstep(-0.35, 0.85, sin(ripplePh));
+        float rippleSlope = (cos(ripplePh) + 0.32 * cos(ripplePh * 2.0)) * 0.52 * (1.0 - bankMask * 0.45);
 
-        vec3 grainMix = mix(mix(sandFine, sandMid, 0.30), sandUltra, 0.42);
-        vec3 sandAlbedo = mix(warmSand, shadedBank, bankMask * 0.34) * (0.44 + 0.78 * grainMix);
+        float canopyShadow = 1.0 - bankMask * 0.36;
+        float dapple = 0.72 + 0.28 * sin(vWorldPos.x * 0.92 + uTime * 0.25) * cos(vWorldPos.z * 0.68 - uTime * 0.20);
 
-        // Meadow-Lake-Threejs 1:1 seamless textured mossy-green floor under every 3D seagrass patch!
+        vec3 grainMix = mix(mix(sandFine, sandMid, 0.28), sandUltra, 0.46) * (0.86 + 0.28 * gritSpeck);
+        vec3 rippledSand = mix(troughSilt, warmSand, rippleCrest);
+        vec3 sandAlbedo = mix(rippledSand, shadedBank, bankMask * 0.42) * (0.42 + 0.76 * grainMix);
+
+        // Seamless textured mossy-olive reef floor under seagrass patches
         float grassPatch = evalSeagrassPatchMask(vWorldPos.xz);
-        float mottle = 0.65 + 0.70 * dot(sandUltra, vec3(0.333));
+        float mottle = 0.62 + 0.72 * dot(sandUltra, vec3(0.333));
         vec3 greenTurf = evalSharedSeagrassTurfAlbedo(vWorldPos.xz) * mottle;
-        vec3 albedo = mix(sandAlbedo, greenTurf, smoothstep(0.30, 0.58, grassPatch));
+        vec3 albedo = mix(sandAlbedo, greenTurf, smoothstep(0.28, 0.56, grassPatch));
 
         vec3 nMap = texture(tSandNor, fineUv).xyz * 2.0 - 1.0;
-        float rippleSlope = cos(vWorldPos.z * 2.8 + sin(vWorldPos.x * 0.6) * 1.5) * 0.24;
-        vec3 N = normalize(vNormal + vec3(nMap.x * 0.76, 0.0, nMap.y * 0.76 + rippleSlope));
+        vec3 N = normalize(vNormal + vec3(nMap.x * 0.95, 0.0, nMap.y * 0.95 + rippleSlope));
 
         vec3 sunDir = getUnderSunDir();
         vec3 sunCol = evalBeerSun(vWorldPos.y);
@@ -131,7 +140,7 @@ export function createSeabedAndRocks(stalks = []) {
         // Sun-projected razor-sharp chromatic caustics dancing across coral sand & banks!
         vec3 caustRGB = sampleChromaticCaustics(vWorldPos, uTime);
         float caustFade = exp(-max(0.0, -vWorldPos.z - 2.0) * 0.024);
-        vec3 causticLight = sunCol * caustRGB * (0.34 + 0.84 * (1.0 - bankMask)) * giSun * caustFade * 1.75 * uSunIntensity;
+        vec3 causticLight = sunCol * caustRGB * (0.24 + 0.82 * (1.0 - bankMask)) * mix(canopyShadow, gi.sunTrans, 0.50) * giSun * caustFade * 1.25 * uSunIntensity;
 
         vec3 lit = albedo * (sunLight * mix(1.0, gi.ao, 0.65) + bakedIndirect + causticLight * mix(1.0, gi.ao, 0.55));
         fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
@@ -200,13 +209,19 @@ export function createSeabedAndRocks(stalks = []) {
         vec3 sunCol = evalBeerSun(vWorldPos.y);
 
         float lum = dot(scanCol, vec3(0.333));
-        vec3 rockBase = mix(vec3(0.18, 0.22, 0.24), vec3(0.54, 0.56, 0.54), smoothstep(0.14, 0.82, lum)) * vInstTint;
+        float crustN = sgNoise2(vWorldPos.xz * 2.2 + vec2(1.7, -3.1));
+        vec3 rockBase = mix(vec3(0.052, 0.064, 0.068), vec3(0.24, 0.25, 0.22), smoothstep(0.15, 0.84, lum)) * vInstTint;
         float topMask = smoothstep(0.18, 0.82, N.y);
-        vec3 mossDust = mix(vec3(0.28, 0.38, 0.18), vec3(0.56, 0.52, 0.36), smoothstep(0.48, 0.85, lum));
-        vec3 albedo = mix(rockBase, mossDust, topMask * 0.28);
+        vec3 mossDust = mix(vec3(0.14, 0.20, 0.08), vec3(0.30, 0.28, 0.17), smoothstep(0.45, 0.85, lum));
+        vec3 albedo = mix(rockBase, mossDust, topMask * smoothstep(0.32, 0.72, crustN) * 0.50);
+        float coralline = smoothstep(0.58, 0.82, sgNoise2(vWorldPos.xz * 4.8 + vWorldPos.y * 3.2)) * smoothstep(0.05, 0.65, N.y);
+        albedo = mix(albedo, vec3(0.24, 0.12, 0.19), coralline * 0.34);
 
-        float baseAO = smoothstep(-0.38, 0.44, vLocalPos.y);
-        albedo *= (0.34 + 0.66 * baseAO);
+        // Sand-burial collar & deep grounded crevice AO right where boulders meet seabed
+        float baseAO = smoothstep(-0.34, 0.54, vLocalPos.y);
+        float sandCollar = smoothstep(0.12, -0.22, vLocalPos.y) * 0.42;
+        albedo = mix(albedo, vec3(0.42, 0.40, 0.30), sandCollar);
+        albedo *= (0.18 + 0.82 * baseAO);
 
         float NdotL = max(dot(N, sunDir), 0.0);
         vec3 H = normalize(sunDir + V);
@@ -219,8 +234,9 @@ export function createSeabedAndRocks(stalks = []) {
         float underMask = smoothstep(0.30, -0.55, N.y);
         vec3 bakedIndirect = gi.indirect * 0.78 + gi.floorBounce * underMask * 0.52;
 
-        vec3 caustRGB = sampleChromaticCaustics(vWorldPos, uTime) * (0.28 + 0.88 * topMask) * giSun;
-        vec3 lit = albedo * (sunLight * mix(1.0, gi.ao, 0.68) + bakedIndirect + sunCol * caustRGB * 1.85 * uSunIntensity) + sunCol * vec3(0.92, 1.00, 0.96) * spec * giSun * uSunIntensity;
+        float rockCaustGate = pow(max(dot(N, sunDir), 0.0), 1.35) * smoothstep(0.12, 0.72, N.y) * gi.ao;
+        vec3 caustRGB = sampleChromaticCaustics(vWorldPos, uTime) * rockCaustGate * giSun;
+        vec3 lit = albedo * (sunLight * mix(1.0, gi.ao, 0.74) + bakedIndirect + sunCol * caustRGB * 1.15 * uSunIntensity) + sunCol * vec3(0.92, 1.00, 0.96) * spec * giSun * uSunIntensity;
         fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
       }
     `,
@@ -270,7 +286,7 @@ export function createSeabedAndRocks(stalks = []) {
 
   for (let i = 0; i < boulderData.length; i++) {
     const b = boulderData[i];
-    const y = getSeabedY(b.x, b.z) - b.sy * 0.26;
+    const y = getSeabedY(b.x, b.z) - b.sy * 0.34;
     dummy.position.set(b.x, y, b.z);
     dummy.rotation.set((rng() - 0.5) * 0.22, rng() * Math.PI * 2, (rng() - 0.5) * 0.22);
     dummy.scale.set(b.sx, b.sy, b.sz);
@@ -318,9 +334,9 @@ export function createSeabedAndRocks(stalks = []) {
       out vec4 fragColor;
       void main() {
         float r = length(vUv - 0.5) * 2.0;
-        float alpha = exp(-r * r * 3.0) * 0.78;
-        float distFade = exp(-max(0.0, length(vWorldPos - cameraPosition) - 8.0) * 0.04);
-        fragColor = vec4(0.015, 0.05, 0.045, alpha * distFade);
+        float alpha = exp(-r * r * 2.35) * 0.90;
+        float distFade = exp(-max(0.0, length(vWorldPos - cameraPosition) - 10.0) * 0.035);
+        fragColor = vec4(0.005, 0.018, 0.020, alpha * distFade);
       }
     `,
   });
