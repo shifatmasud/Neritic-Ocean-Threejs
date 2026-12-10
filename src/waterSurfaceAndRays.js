@@ -295,8 +295,8 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
         // SINGLE-SURFACE SIDE LOCK: Prevent steep displaced waves from flipping
         // between above-water and underwater paths (eliminates "2 water surfaces"!)
         // =====================================================================
-        bool renderAbove = (cameraPosition.y > uSurfaceY + 1.55) ? true
-                         : (cameraPosition.y < uSurfaceY - 1.55) ? false
+        bool renderAbove = (cameraPosition.y > uSurfaceY + 2.4) ? true
+                         : (cameraPosition.y < uSurfaceY - 2.4) ? false
                          : gl_FrontFacing;
 
         // =====================================================================
@@ -304,7 +304,7 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
         // Zero fake albedo textures, zero normal-map textures, zero noise normals!
         // =====================================================================
         // Exact pixel-locked dome-port split clip: zero circular polygon holes, zero top-surface bleed below meniscus!
-        if (abs(cameraPosition.y - uSurfaceY) < 1.35) {
+        if (abs(cameraPosition.y - uSurfaceY) < 2.4) {
           vec2 clipNdc = vClipPos.xy / max(vClipPos.w, 1e-5);
           // Evaluate dome-port glass plane at z_view = 0.24m (z_ndc = -0.6665, 4cm inside near=0.20m) so hardware near-clip never opens a sky crack!
           vec4 nearClip = uInvViewProj * vec4(clipNdc, -0.6665, 1.0);

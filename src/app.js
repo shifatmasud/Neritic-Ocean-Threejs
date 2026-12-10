@@ -892,7 +892,28 @@ function initKelpForestScene() {
     elapsed += dt;
     KELP_UNIFORMS.uTime.value = elapsed;
 
-    if (!isMobileDev || (frameCount % 2 === 0)) fftOcean.update(elapsed);
+    // Stage 7: Dynamic Resolution Scaling (DRS) BEFORE rendering so canvas resize never wipes a presented frame!
+    const frameMs = dt * 1000;
+    emaMs = emaMs * 0.94 + frameMs * 0.06;
+    if (isMobileDev && frameCount > 120 && frameCount % 180 === 0) {
+      let nextDpr = curDpr;
+      if (emaMs > 40.0 && curDpr > 0.65) nextDpr = Math.max(0.65, curDpr - 0.06);
+      else if (emaMs < 20.0 && curDpr < getBaseDpr()) nextDpr = Math.min(getBaseDpr(), curDpr + 0.05);
+      if (Math.abs(nextDpr - curDpr) > 0.005) {
+        curDpr = nextDpr;
+        renderer.setPixelRatio(curDpr);
+        const w = container.clientWidth || window.innerWidth;
+        const h = container.clientHeight || window.innerHeight;
+        const nW = Math.max(1, Math.round(w * curDpr));
+        const nH = Math.max(1, Math.round(h * curDpr));
+        refractRT.setSize(nW, nH);
+        postRT.setSize(nW, nH);
+        godrayRT.setSize(Math.max(1, Math.round(nW * 0.5)), Math.max(1, Math.round(nH * 0.5)));
+        postMat.uniforms.uTexelSize.value.set(1.0 / nW, 1.0 / nH);
+      }
+    }
+
+    if (!isMobileDev || activePreset === 'split' || (frameCount % 2 === 0)) fftOcean.update(elapsed);
     gpgpuSpray.update(dt, elapsed);
     if (gpgpuWater.advance(dt)) waterAndRays.surfMat.uniforms.uWaterSim.value = gpgpuWater.getTexture();
     if (giantKelp.update) giantKelp.update(dt, KELP_UNIFORMS.uCurrentStr.value);
@@ -912,8 +933,8 @@ function initKelpForestScene() {
     }
     controls.update();
 
-    // Stage 7: Altitude-gated reflection skip (skip underwater TIR planar pass when camera is above water!)
-    const isCameraAbove = camera.position.y > SURFACE_Y + 1.55;
+    // Stage 7: Altitude-gated reflection skip (locked off in split view & ±2.4m band so big swells never flicker!)
+    const isCameraAbove = (activePreset !== 'split') && (camera.position.y > SURFACE_Y + 2.4);
     if (!isCameraAbove && (reflDirty || (frameCount % (isMobileDev ? 4 : 2) === 0))) {
       reflDirty = false;
       camera.updateMatrixWorld();
@@ -939,7 +960,7 @@ function initKelpForestScene() {
       renderer.render(scene, reflCam);
     }
 
-    const needRefractPass = camera.position.y > SURFACE_Y - 1.25;
+    const needRefractPass = (activePreset === 'split') || (camera.position.y > SURFACE_Y - 2.4);
     camera.updateMatrixWorld();
     _invViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
     if (waterAndRays.surfMesh && waterAndRays.surfMesh.material.uniforms.uInvViewProj) {
@@ -1007,26 +1028,6 @@ function initKelpForestScene() {
     telemetry.canvasPixels = renderer.domElement.width * renderer.domElement.height;
 
     frameCount++;
-    const frameMs = dt * 1000;
-    emaMs = emaMs * 0.94 + frameMs * 0.06;
-    // Stage 7: Dynamic Resolution Scaling (DRS) with smooth downscale & recovery
-    if (isMobileDev && frameCount > 90 && frameCount % 60 === 0) {
-      let nextDpr = curDpr;
-      if (emaMs > 36.0 && curDpr > 0.65) nextDpr = Math.max(0.65, curDpr - 0.06);
-      else if (emaMs < 24.0 && curDpr < getBaseDpr()) nextDpr = Math.min(getBaseDpr(), curDpr + 0.05);
-      if (Math.abs(nextDpr - curDpr) > 0.005) {
-        curDpr = nextDpr;
-        renderer.setPixelRatio(curDpr);
-        const w = container.clientWidth || window.innerWidth;
-        const h = container.clientHeight || window.innerHeight;
-        const nW = Math.max(1, Math.round(w * curDpr));
-        const nH = Math.max(1, Math.round(h * curDpr));
-        refractRT.setSize(nW, nH);
-        postRT.setSize(nW, nH);
-        godrayRT.setSize(Math.max(1, Math.round(nW * 0.5)), Math.max(1, Math.round(nH * 0.5)));
-        postMat.uniforms.uTexelSize.value.set(1.0 / nW, 1.0 / nH);
-      }
-    }
   }
 
   requestAnimationFrame(animate);
