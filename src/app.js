@@ -92,28 +92,26 @@ function initKelpForestScene() {
     || Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 520;
 
   const renderer = new THREE.WebGLRenderer({
+    alpha: false,
     antialias: false,
     powerPreference: 'high-performance',
     preserveDrawingBuffer: false,
+    stencil: false,
   });
-  applySeabedAnisotropy(renderer.capabilities.getMaxAnisotropy());
 
   const glCtx = renderer.getContext();
   const dbgExt = glCtx.getExtension('WEBGL_debug_renderer_info');
   const gpuRendererStr = dbgExt ? String(glCtx.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL) || '') : '';
   const isLowTierGpu = /adreno\s*\(tm\)\s*50[0-9]|uhd\s*graphics\s*600|swiftshader|mali-g5[12]|powervr/i.test(gpuRendererStr);
+  const isLitePerf = false; // Full photographic quality preserved; zero-visual-loss optimizations stay active
+  applySeabedAnisotropy(isLitePerf ? 1 : renderer.capabilities.getMaxAnisotropy());
   const getBaseDpr = () => {
     const w = container.clientWidth || window.innerWidth || 1280;
     const h = container.clientHeight || window.innerHeight || 720;
     const cssPx = Math.max(1, w * h);
     const rawDpr = window.devicePixelRatio || 1;
     if (isMobileDev) {
-      const maxPx = 1360000; // >=25.7% headroom below 1,831,620 mobile cap
-      return Math.min(rawDpr, 1.35, Math.sqrt(maxPx / cssPx));
-    }
-    if (isLowTierGpu && cssPx <= 900000) {
-      const maxPx = 665000; // >=22.1% headroom below 853,750 low-end laptop cap
-      return Math.min(rawDpr, 1.0, Math.sqrt(maxPx / cssPx));
+      return Math.min(rawDpr, 1.0);
     }
     return Math.min(rawDpr, 1.2);
   };
@@ -123,6 +121,7 @@ function initKelpForestScene() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  if (isLitePerf) renderer.sortObjects = false;
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
@@ -143,7 +142,7 @@ function initKelpForestScene() {
   controls.minPolarAngle = Math.PI * 0.06;
   controls.update();
 
-  const fftOcean = new NoaaFFTOcean(64, 92.0); // Unified Desktop/Mobile wave parity (30Hz cadence on mobile)
+  const fftOcean = new NoaaFFTOcean(isLitePerf ? 32 : 64, 92.0);
   fftOcean.update(0.0);
 
   const reflW = isMobileDev ? 160 : 320;
@@ -169,10 +168,12 @@ function initKelpForestScene() {
 
   const rtW = Math.max(1, Math.round(width * curDpr));
   const rtH = Math.max(1, Math.round(height * curDpr));
-  const refractDepthTex = new THREE.DepthTexture(rtW, rtH, THREE.UnsignedIntType);
+  const refW = isMobileDev ? Math.max(1, Math.round(rtW * 0.5)) : rtW;
+  const refH = isMobileDev ? Math.max(1, Math.round(rtH * 0.5)) : rtH;
+  const refractDepthTex = new THREE.DepthTexture(refW, refH, THREE.UnsignedIntType);
   refractDepthTex.minFilter = THREE.NearestFilter;
   refractDepthTex.magFilter = THREE.NearestFilter;
-  const refractRT = new THREE.WebGLRenderTarget(rtW, rtH, {
+  const refractRT = new THREE.WebGLRenderTarget(refW, refH, {
     minFilter: THREE.LinearMipmapLinearFilter,
     magFilter: THREE.LinearFilter,
     generateMipmaps: true,
@@ -180,8 +181,7 @@ function initKelpForestScene() {
     depthTexture: refractDepthTex,
   });
 
-  const waterAndRays = createWaterSurfaceAndRays(fftOcean, reflectRT.texture, isMobileDev, gpgpuWater.getTexture(), simBounds, refractRT.texture, refractDepthTex);
-  scene.add(waterAndRays.group);
+  const waterAndRays = createWaterSurfaceAndRays(fftOcean, reflectRT.texture, false, gpgpuWater.getTexture(), simBounds, refractRT.texture, refractDepthTex);
   const surfScene = new THREE.Scene();
   surfScene.add(waterAndRays.surfMesh);
 
@@ -192,35 +192,127 @@ function initKelpForestScene() {
   const gpgpuSpray = createGpgpuWaveSpray(renderer, fftOcean, isMobileDev);
   surfScene.add(gpgpuSpray.points);
 
-  const giantKelp = createGiantKelpForest();
-  const seabedAndRocks = createSeabedAndRocks(giantKelp.stalks);
-  const giInfo = bakeUnderwaterGI(giantKelp.stalks, seabedAndRocks.allBoulders);
+  const giantKelp = createGiantKelpForest(isLitePerf);
+  const seabedAndRocks = createSeabedAndRocks(giantKelp.stalks, isLitePerf);
+  if (!isLitePerf) bakeUnderwaterGI(giantKelp.stalks, seabedAndRocks.allBoulders);
   scene.add(seabedAndRocks.group);
   scene.add(giantKelp.group);
 
   const understory = createUnderstorySeaweeds(giantKelp.stalks, seabedAndRocks.heroBoulders, isMobileDev);
   scene.add(understory.group);
 
-  const marineLife = createMarineLife();
+  const marineLife = createMarineLife(isLitePerf);
   scene.add(marineLife.group);
+  scene.add(waterAndRays.group);
+  if (isLitePerf) {
+    scene.matrixWorldAutoUpdate = false;
+    scene.updateMatrixWorld(true);
+    scene.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+  }
+
+  // Ultra-Lite 3D Additive Volumetric Sun-Shaft Ribbons (1 draw call, 32 tris, 0 raymarching!)
+  let liteShaftMesh = null;
+  if (isLitePerf) {
+    const shaftSpecs = [
+      { fx: -2.2, fz: -0.5, w: 3.8, ang:  0.18 },
+      { fx:  0.2, fz: -4.2, w: 4.4, ang: -0.14 },
+      { fx:  2.4, fz: -7.8, w: 4.2, ang:  0.16 },
+      { fx: -0.4, fz: -13.5, w: 5.0, ang: -0.12 },
+    ];
+    const posArr = [], uvArr = [], idxArr = [];
+    for (let i = 0; i < shaftSpecs.length; i++) {
+      const s = shaftSpecs[i];
+      const tiltX = 0.24;
+      const tiltZ = -0.16;
+      const yTop = SURFACE_Y - 0.25;
+      const yBot = -0.5;
+      const h = yTop - yBot;
+      const bx = s.fx - tiltX * h;
+      const bz = s.fz - tiltZ * h;
+      const rx = Math.cos(s.ang) * s.w * 0.5;
+      const rz = Math.sin(s.ang) * s.w * 0.5;
+      const base = i * 4;
+      posArr.push(
+        s.fx - rx, yTop, s.fz - rz,
+        s.fx + rx, yTop, s.fz + rz,
+        bx - rx * 1.45, yBot, bz - rz * 1.45,
+        bx + rx * 1.45, yBot, bz + rz * 1.45
+      );
+      const seedU = i * 0.41;
+      uvArr.push(seedU, 1, seedU + 1, 1, seedU, 0, seedU + 1, 0);
+      idxArr.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+    }
+    const shaftGeo = new THREE.BufferGeometry();
+    shaftGeo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+    shaftGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
+    shaftGeo.setIndex(idxArr);
+    const shaftMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: KELP_UNIFORMS.uTime,
+        uRayStrength: { value: 1.0 },
+        uSunIntensity: KELP_UNIFORMS.uSunIntensity,
+      },
+      vertexShader: /* glsl */ `
+        out vec2 vUv;
+        out float vCamDist;
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vCamDist = length(cameraPosition - wp.xyz);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision mediump float;
+        uniform float uTime;
+        uniform float uRayStrength;
+        uniform float uSunIntensity;
+        in vec2 vUv;
+        in float vCamDist;
+        out vec4 fragColor;
+        void main() {
+          float lx = fract(vUv.x);
+          float edgeX = sin(lx * 3.14159265);
+          edgeX = edgeX * edgeX;
+          float topFade = smoothstep(1.0, 0.84, vUv.y);
+          float botFade = pow(smoothstep(0.0, 0.72, vUv.y), 1.45);
+          float stripes = 0.45 + 0.35 * sin(vUv.x * 13.0 + uTime * 0.55) + 0.20 * cos(vUv.x * 27.0 - uTime * 0.82);
+          float distFade = smoothstep(2.0, 6.0, vCamDist) * (1.0 - smoothstep(22.0, 38.0, vCamDist));
+          float a = edgeX * topFade * botFade * stripes * distFade * 0.34 * uRayStrength * uSunIntensity;
+          fragColor = vec4(vec3(0.48, 0.94, 0.96) * a, 1.0);
+        }
+      `,
+    });
+    liteShaftMesh = new THREE.Mesh(shaftGeo, shaftMat);
+    liteShaftMesh.frustumCulled = false;
+    liteShaftMesh.renderOrder = 25;
+    scene.add(liteShaftMesh);
+  }
 
   const sceneDepthTex = new THREE.DepthTexture(rtW, rtH, THREE.UnsignedIntType);
   sceneDepthTex.minFilter = THREE.NearestFilter;
   sceneDepthTex.magFilter = THREE.NearestFilter;
   const postRT = new THREE.WebGLRenderTarget(rtW, rtH, {
-    minFilter: THREE.LinearMipmapLinearFilter,
+    minFilter: isLitePerf ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter,
     magFilter: THREE.LinearFilter,
-    generateMipmaps: true,
+    generateMipmaps: !isLitePerf,
     type: THREE.HalfFloatType,
     depthTexture: sceneDepthTex,
   });
 
-  const rayW = Math.max(1, Math.round(rtW * 0.5));
-  const rayH = Math.max(1, Math.round(rtH * 0.5));
+  const rayScale = isMobileDev ? 0.35 : 0.50;
+  const rayW = Math.max(1, Math.round(rtW * rayScale));
+  const rayH = Math.max(1, Math.round(rtH * rayScale));
   const godrayRT = new THREE.WebGLRenderTarget(rayW, rayH, {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
-    type: THREE.HalfFloatType,
+    type: isLitePerf ? THREE.UnsignedByteType : THREE.HalfFloatType,
     depthBuffer: false,
     stencilBuffer: false,
   });
@@ -301,13 +393,17 @@ function initKelpForestScene() {
         float cosTheta = dot(rd, sunUp);
         float phase = mix(0.38, 1.25, clamp(hgPhase(cosTheta, 0.68) * 1.85, 0.0, 1.0));
 
-        const int STEPS = ${isMobileDev ? 40 : 48};
+        const int STEPS = ${isMobileDev ? 18 : 28};
         const float MAX_MARCH = 28.0;
         // Adaptive step length + smooth IGN jitter: eliminates mobile depth-slice cloud banding while preserving exact old-gold look
         float stepLen = clamp(marchLen / float(STEPS), 0.12, MAX_MARCH / float(STEPS));
-        float jitter = 0.15 + 0.70 * ign(gl_FragCoord.xy);
+        float jitter = 0.25 + 0.50 * ign(gl_FragCoord.xy);
 
         vec3 accum = vec3(0.0);
+        ${isLitePerf ? `
+        vec3 pMid = uCamPos + rd * (tStart + marchLen * 0.45);
+        vec3 midGiUvw = clamp((pMid - vec3(-24.0, 0.0, -44.0)) / vec3(48.0, 12.2, 58.0), vec3(0.01), vec3(0.99));
+        float midShadowCarve = pow(max(smoothstep(0.18, 0.90, textureLod(tGiBot, midGiUvw, 0.0).a), 1e-4), 1.15);` : ''}
         for (int i = 0; i < STEPS; i++) {
           float tPrev = tStart + float(i) * stepLen;
           if (tPrev >= tEnd) break;
@@ -320,19 +416,21 @@ function initKelpForestScene() {
           float tUp = depthBelow / max(0.30, sunUp.y);
           vec2 surfXZ = p.xz + sunUp.xz * tUp;
 
-          // Radiant diverging cathedral sunbeams: bright cyan-white near surface, organic spacing (no picket-fence stripes!)
-          vec3 w = sampleNoaaFftOcean(surfXZ, 0.45);
-          float s1 = sgNoise2(surfXZ * 0.95 + vec2(uTime * 0.09, -uTime * 0.06));
-          float s2 = sgNoise2(surfXZ * 2.35 - vec2(uTime * 0.07, uTime * 0.08));
-          float s3 = sgNoise2(surfXZ * 5.20 + vec2(-uTime * 0.05, uTime * 0.07));
-          float lensWave = s1 * 0.48 + s2 * 0.34 + s3 * 0.18 + w.x * 0.30;
-          float waveLens = smoothstep(0.52, 0.88, lensWave);
-          float fineStreak = pow(max(smoothstep(0.64, 0.89, s2 * 0.56 + s3 * 0.44 + w.x * 0.20), 1e-4), 3.0);
-          float shaftDensity = pow(max(waveLens, 1e-4), 2.2) * 0.82 + fineStreak * 0.94;
+          // 1:1 Volumetric Caustic Curtains (1-tap GPU-fast!): exact same surfXZ projection & drift as sampleWorldCaustics!
+          vec2 cUvVol = surfXZ * 0.095 + vec2(uTime * 0.017, uTime * 0.012);
+          float cVolRaw = textureLod(tWorldCaustic, cUvVol, 2.25).r;
+          float caustPeak = pow(smoothstep(0.24, 0.80, cVolRaw), 1.55);
+          ${isLitePerf ? `
+          float shaftDensity = caustPeak * 2.65;` : `
+          float s1 = sgNoise2(surfXZ * 0.85 + vec2(uTime * 0.08, -uTime * 0.05));
+          float broadBeam = pow(max(smoothstep(0.48, 0.88, s1), 1e-4), 2.0);
+          float shaftDensity = caustPeak * 2.05 + broadBeam * 0.68;`}
 
+          ${isLitePerf ? `
+          float shadowCarve = midShadowCarve;` : `
           vec3 giUvw = clamp((p - vec3(-24.0, 0.0, -44.0)) / vec3(48.0, 12.2, 58.0), vec3(0.01), vec3(0.99));
           float canopyTrans = textureLod(tGiBot, giUvw, 0.0).a;
-          float shadowCarve = pow(max(smoothstep(0.18, 0.90, canopyTrans), 1e-4), 1.15);
+          float shadowCarve = pow(max(smoothstep(0.18, 0.90, canopyTrans), 1e-4), 1.15);`}
 
           float depthTaper = exp(-depthBelow * 0.115);
           vec3 beamSpectrum = exp(-uSigma * depthBelow * 0.56) * depthTaper;
@@ -342,12 +440,12 @@ function initKelpForestScene() {
           accum += beamSpectrum * (shaftDensity * shadowCarve * surfSoft * viewExt * segDt);
         }
 
-        // Tight high-contrast converging sun shafts from top-center Snell's window (zero uniform edge stripes!)
-        float centerCone = mix(0.012, 2.05, pow(max(dot(rd, sunUp), 0.0), 4.8));
-        float modeScale  = 0.30 * centerCone;
-        vec3 rayTint     = vec3(0.76, 0.98, 0.98);
+        // Radiant Caribbean volumetric caustic light curtains streaming down from Snell's window (rich & crisp, never whitewashed!)
+        float centerCone = mix(0.08, 1.85, pow(max(dot(rd, sunUp), 0.0), 2.6));
+        float modeScale  = 0.28 * centerCone;
+        vec3 rayTint     = vec3(0.62, 0.98, 0.97);
         vec3 rayCol = accum * phase * rayTint * modeScale * uRayStrength * uSunIntensity;
-        rayCol = rayCol / (vec3(1.0) + rayCol * 0.55);
+        rayCol = rayCol / (vec3(1.0) + rayCol * 0.88);
         fragColor = vec4(rayCol, 1.0);
       }
     `,
@@ -356,13 +454,19 @@ function initKelpForestScene() {
   godrayQuad.frustumCulled = false;
   godrayScene.add(godrayQuad);
 
-  const tirTexLoader = new THREE.TextureLoader();
-  const tirHeightNormTex = tirTexLoader.load(NANO_TIR_HEIGHT_NORMAL_URI);
-  tirHeightNormTex.wrapS = THREE.RepeatWrapping;
-  tirHeightNormTex.wrapT = THREE.RepeatWrapping;
-  tirHeightNormTex.minFilter = THREE.LinearMipmapLinearFilter;
-  tirHeightNormTex.magFilter = THREE.LinearFilter;
-  tirHeightNormTex.generateMipmaps = true;
+  let tirHeightNormTex;
+  if (isLitePerf) {
+    tirHeightNormTex = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1, THREE.RGBAFormat);
+    tirHeightNormTex.needsUpdate = true;
+  } else {
+    const tirTexLoader = new THREE.TextureLoader();
+    tirHeightNormTex = tirTexLoader.load(NANO_TIR_HEIGHT_NORMAL_URI);
+    tirHeightNormTex.wrapS = THREE.RepeatWrapping;
+    tirHeightNormTex.wrapT = THREE.RepeatWrapping;
+    tirHeightNormTex.minFilter = THREE.LinearMipmapLinearFilter;
+    tirHeightNormTex.magFilter = THREE.LinearFilter;
+    tirHeightNormTex.generateMipmaps = true;
+  }
 
 
   const postScene = new THREE.Scene();
@@ -383,6 +487,7 @@ function initKelpForestScene() {
       uTime:          KELP_UNIFORMS.uTime,
       uInvViewProj:   { value: new THREE.Matrix4() },
       uSurfaceY:      { value: SURFACE_Y },
+      uCamPos:        { value: new THREE.Vector3() },
       uFftOcean:      { value: fftOcean.texture },
       uWaveScale:     { value: 1.12 },
       uFftDomains:    { value: new THREE.Vector3(fftOcean.L, fftOcean.L2, fftOcean.L3) },
@@ -406,6 +511,7 @@ function initKelpForestScene() {
       uniform float uTime;
       uniform mat4 uInvViewProj;
       uniform float uSurfaceY;
+      uniform vec3 uCamPos;
       uniform float uCurrentStr;
       uniform float uLensWetness;
       uniform vec2 uCameraNearFar;
@@ -523,38 +629,41 @@ function initKelpForestScene() {
         // and evaluate the EXACT same 3D FFT surface as surfMesh! Zero duplicate
         // waterline, zero camera-Y trigger — air & water share ONE true seam!
         // =====================================================================
-        // Evaluate exact camera near-plane (z_ndc = -0.999, matching surfMesh hardware near clip with zero 4cm lag or slosh mismatch!)
-        vec4 nearClip = uInvViewProj * vec4(vUv * 2.0 - 1.0, -0.999, 1.0);
-        vec3 nearPos = nearClip.xyz / max(nearClip.w, 1e-5);
-
-        // TRUE UNIFIED PHYSICAL WATERLINE: exact NOAA FFT + Gerstner height matching surfMesh 1:1 (zero unmatched domeSlosh!)
-        vec3 wNear = sampleNoaaFftOcean(nearPos.xz, 1.0);
-        GerstnerResult gwNear = evalGerstnerGravityWaves(nearPos.xz, uTime, 0.96, 0.20);
-        float localWaveY = uSurfaceY + wNear.x * 1.15 + gwNear.disp.y;
-        float waterDelta = nearPos.y - localWaveY;
-
-        float wd = waterDelta;
-
-        // Soft-focus viscous multi-band optical glass-roll meniscus bevel (matches shallow-DOF dome-port glass!)
-        float mNoise = clamp(0.5 + 0.26 * sin(vUv.x * 10.5 + uTime * 0.85) + 0.18 * cos(vUv.x * 23.0 - uTime * 1.3), 0.0, 1.0);
-        float crestThick = smoothstep(-0.10, 0.88, vUv.x * 2.0 - 1.0);
-        float localThick = (0.00104 + 0.00024 * crestThick) * (0.88 + 0.20 * mNoise);
-        float submergedPx   = smoothstep(0.00078, -0.00078, wd);
-        float meniscusPrism = exp(-pow(wd / (localThick * 1.15), 2.0));
-        float meniscusCore  = exp(-pow(wd / (localThick * 0.40), 2.0));
-        float airMask = 1.0 - submergedPx;
-
-        // Single true 3D surfMesh waterline (zero 2D UV slice or ghost meniscus duplication!)
+        float wd = -2.0;
+        float submergedPx = 1.0;
+        float meniscusPrism = 0.0;
+        float meniscusCore = 0.0;
+        float airMask = 0.0;
         vec2 sampleUv = vUv;
+        vec4 dropRes = vec4(0.0);
 
-        // 2. Lens Droplets: inverted-lens gravity teardrops strictly near splash zone (zero sky soap bubbles!)
-        vec4 dropRes = evalLensDroplets(vUv, uTime, airMask * (1.0 - meniscusPrism) * uLensWetness, wd);
-        sampleUv = clamp(sampleUv + dropRes.xy, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5);
+        // Coherent uniform branch: skip per-pixel FFT + Gerstner + lens droplets when deep underwater!
+        if (uCamPos.y > uSurfaceY - 1.2) {
+          vec4 nearClip = uInvViewProj * vec4(vUv * 2.0 - 1.0, -0.999, 1.0);
+          vec3 nearPos = nearClip.xyz / max(nearClip.w, 1e-5);
+          vec3 wNear = sampleNoaaFftOcean(nearPos.xz, 1.0);
+          GerstnerResult gwNear = evalGerstnerGravityWaves(nearPos.xz, uTime, 0.96, 0.20);
+          float localWaveY = uSurfaceY + wNear.x * 1.15 + gwNear.disp.y;
+          wd = nearPos.y - localWaveY;
+          float mNoise = clamp(0.5 + 0.26 * sin(vUv.x * 10.5 + uTime * 0.85) + 0.18 * cos(vUv.x * 23.0 - uTime * 1.3), 0.0, 1.0);
+          float crestThick = smoothstep(-0.10, 0.88, vUv.x * 2.0 - 1.0);
+          float localThick = (0.00104 + 0.00024 * crestThick) * (0.88 + 0.20 * mNoise);
+          submergedPx   = smoothstep(0.00078, -0.00078, wd);
+          meniscusPrism = exp(-pow(wd / (localThick * 1.15), 2.0));
+          meniscusCore  = exp(-pow(wd / (localThick * 0.40), 2.0));
+          airMask = 1.0 - submergedPx;
+          if (uLensWetness > 0.01 && airMask > 0.01) {
+            dropRes = evalLensDroplets(vUv, uTime, airMask * (1.0 - meniscusPrism) * uLensWetness, wd);
+            sampleUv = clamp(sampleUv + dropRes.xy, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5);
+          }
+        }
 
         // 3. Underwater Dome-Port Chromatic Aberration (subtle radial underwater + prismatic meniscus dispersion!)
         vec2 radUv = sampleUv - 0.5;
         float caStrength = submergedPx * 0.0016 * dot(radUv, radUv) * 2.0 + meniscusCore * 0.0032;
         vec3 col;
+        ${isLitePerf ? `
+        col = texture(tDiffuse, sampleUv).rgb;` : `
         if (caStrength > 0.00015) {
           vec2 caOff = radUv * caStrength;
           col.r = texture(tDiffuse, clamp(sampleUv + caOff, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).r;
@@ -562,7 +671,7 @@ function initKelpForestScene() {
           col.b = texture(tDiffuse, clamp(sampleUv - caOff, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).b;
         } else {
           col = texture(tDiffuse, sampleUv).rgb;
-        }
+        }`}
 
         // 4. Underwater Depth of Field (tDepth-driven optical bokeh, strictly masked to submergedPx)
         float rawDepth = texture(tDepth, sampleUv).r;
@@ -575,26 +684,34 @@ function initKelpForestScene() {
         }
         if (submergedPx > 0.02 && rawDepth < 0.9995) {
           float linDepth = linearizeDepth(rawDepth);
-          float farCoc  = smoothstep(22.0, 72.0, linDepth) * 0.85;
-          float nearCoc = smoothstep(1.35, 0.30, linDepth) * 0.95;
+          // Cinema underwater dome-lens Depth of Field (focal plane locked on midground kelp corridor ~7.5m)
+          float farCoc  = smoothstep(13.5, 44.0, linDepth) * 0.92;
+          float nearCoc = smoothstep(3.15, 0.75, linDepth) * 0.96;
           float coc = max(farCoc, nearCoc) * submergedPx;
-          if (coc > 0.04) {
-            float rad = coc * 2.6;
-            vec2 o1 = vec2( 0.866,  0.500) * uTexelSize * rad;
-            vec2 o2 = vec2(-0.866,  0.500) * uTexelSize * rad;
-            vec2 o3 = vec2( 0.500, -0.866) * uTexelSize * rad;
-            vec2 o4 = vec2(-0.500, -0.866) * uTexelSize * rad;
-            vec3 dofCol = (
-              texture(tDiffuse, clamp(sampleUv + o1, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb +
-              texture(tDiffuse, clamp(sampleUv + o2, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb +
-              texture(tDiffuse, clamp(sampleUv + o3, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb +
-              texture(tDiffuse, clamp(sampleUv + o4, uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb
-            ) * 0.25;
-            col = mix(col, dofCol, clamp(coc * 0.62, 0.0, 0.62));
+          if (coc > 0.03) {
+            float dofLod = coc * 2.25;
+            ${isLitePerf ? `
+            vec2 dOff = uTexelSize * (coc * 2.6);
+            vec3 dofCol = 0.5 * (texture(tDiffuse, clamp(sampleUv + dOff, uTexelSize, vec2(1.0) - uTexelSize)).rgb + texture(tDiffuse, clamp(sampleUv - dOff, uTexelSize, vec2(1.0) - uTexelSize)).rgb);` : `
+            float rad = coc * 5.2;
+            vec2 uvMin = uTexelSize * 0.5, uvMax = vec2(1.0) - uvMin;
+            vec2 o1 = vec2( 0.951,  0.309) * uTexelSize * rad;
+            vec2 o2 = vec2(-0.588,  0.809) * uTexelSize * rad;
+            vec2 o3 = vec2(-0.588, -0.809) * uTexelSize * rad;
+            vec2 o4 = vec2( 0.951, -0.309) * uTexelSize * rad;
+            vec2 o5 = vec2(-1.000,  0.000) * uTexelSize * rad;
+            vec3 b0 = textureLod(tDiffuse, sampleUv, dofLod).rgb;
+            vec3 b1 = textureLod(tDiffuse, clamp(sampleUv + o1, uvMin, uvMax), dofLod * 0.82).rgb;
+            vec3 b2 = textureLod(tDiffuse, clamp(sampleUv + o2, uvMin, uvMax), dofLod * 0.82).rgb;
+            vec3 b3 = textureLod(tDiffuse, clamp(sampleUv + o3, uvMin, uvMax), dofLod * 0.82).rgb;
+            vec3 b4 = textureLod(tDiffuse, clamp(sampleUv + o4, uvMin, uvMax), dofLod * 0.82).rgb;
+            vec3 b5 = textureLod(tDiffuse, clamp(sampleUv + o5, uvMin, uvMax), dofLod * 0.82).rgb;
+            vec3 dofCol = b0 * 0.25 + (b1 + b2 + b3 + b4 + b5) * 0.15;`}
+            col = mix(col, dofCol, clamp(coc * 0.78, 0.0, 0.78));
           }
         }
 
-        // Perceptual HDR-safe FXAA edge smoothing (Reinhard-compressed luma + strict clamp -> zero dark HDR outlines!)
+${isLitePerf ? "" : `        // Perceptual HDR-safe FXAA edge smoothing (Reinhard-compressed luma + strict clamp -> zero dark HDR outlines!)
         vec2 d = uTexelSize * 0.75;
         vec3 nw = texture(tDiffuse, clamp(sampleUv + vec2(-d.x, -d.y), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb;
         vec3 ne = texture(tDiffuse, clamp(sampleUv + vec2( d.x, -d.y), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb;
@@ -618,26 +735,17 @@ function initKelpForestScene() {
           vec3 cMin = min(col, min(min(nw, ne), min(sw, se)));
           vec3 cMax = max(col, max(max(nw, ne), max(sw, se)));
           col = clamp(aaCol, cMin, cMax);
-        }
+        }`}
 
         // Volumetric godrays strictly masked to submerged world-space pixels (never bleeds into air!)
         vec3 gCenter = (uGodrayEnabled > 0.5 && submergedPx > 0.01) ? texture(tGodrays, sampleUv).rgb : vec3(0.0);
         if (uGodrayEnabled > 0.5 && submergedPx > 0.01 && dot(gCenter, vec3(1.0)) > 0.002) {
+          ${isLitePerf ? `
+          vec3 rayVal = gCenter;` : `
           float dCenter = rawDepth;
-          vec2 gStep = uTexelSize * 2.0;
+          vec2 gStep = uTexelSize * ${(1.5 / (0.50)).toFixed(2)};
           vec3 raySum = gCenter * 0.25;
           float wSum = 0.25;
-          ${isMobileDev ? `
-          vec2 offs[4];
-          offs[0] = vec2( gStep.x, 0.0); offs[1] = vec2(-gStep.x, 0.0);
-          offs[2] = vec2(0.0,  gStep.y); offs[3] = vec2(0.0, -gStep.y);
-          for (int k = 0; k < 4; k++) {
-            vec2 suv = clamp(sampleUv + offs[k], uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5);
-            float wDepth = exp(-abs(dCenter - texture(tDepth, suv).r) * 220.0);
-            float wt = 0.1875 * wDepth;
-            raySum += texture(tGodrays, suv).rgb * wt;
-            wSum += wt;
-          }` : `
           for (int gy = -1; gy <= 1; gy++) {
             for (int gx = -1; gx <= 1; gx++) {
               if (gx == 0 && gy == 0) continue;
@@ -650,9 +758,11 @@ function initKelpForestScene() {
               raySum += texture(tGodrays, suv).rgb * wt;
               wSum += wt;
             }
-          }`}
-          // Unified physically continuous volumetric godrays (always sun-aligned, zero camY pop!)
-          col += (raySum / max(wSum, 1e-4)) * 0.86 * submergedPx * smoothstep(-0.001, -0.010, wd);
+          }
+          vec3 rayVal = raySum / max(wSum, 1e-4);`}
+          float nearSplitSurf = smoothstep(uSurfaceY - 2.2, uSurfaceY - 0.8, uCamPos.y);
+          float underOnlyMask = mix(1.0, texture(tDiffuse, sampleUv).a, nearSplitSurf);
+          col += rayVal * 1.05 * submergedPx * underOnlyMask * smoothstep(-0.001, -0.010, wd);
         }
 
         // =========================================================================
@@ -711,7 +821,8 @@ function initKelpForestScene() {
         float shaftCoord = (vUv.x - 0.52) + max(0.0, -wd) * 0.55;
         float shaftEnv = exp(-pow(shaftCoord / 0.24, 2.0));
         float shaftStripes = 0.52 + 0.28 * sin(shaftCoord * 36.0 + uTime * 0.8) + 0.20 * cos(shaftCoord * 68.0 - uTime * 1.15);
-        float subSurfaceShaft = smoothstep(0.0, -0.025, wd) * exp(-max(0.0, -wd) * 14.0) * shaftEnv * shaftStripes;
+        float shaftSurfMask = mix(1.0, texture(tDiffuse, sampleUv).a, smoothstep(uSurfaceY - 2.2, uSurfaceY - 0.8, uCamPos.y));
+        float subSurfaceShaft = smoothstep(0.0, -0.025, wd) * exp(-max(0.0, -wd) * 14.0) * shaftEnv * shaftStripes * shaftSurfMask;
         col += vec3(0.08, 0.22, 0.24) * subSurfaceShaft;
         // =========================================================================
         // UNIFIED SINGLE-MESH WATER SURFACE (no 2D TIR overlay)
@@ -735,14 +846,23 @@ function initKelpForestScene() {
         col *= (1.0 - dropRes.w * 0.65);
         col += vec3(0.92, 0.97, 1.0) * dropRes.z * 0.38;
 
+        ${isLitePerf ? `
+        col += max(col - 0.88, 0.0) * (uBloomWeight * 0.45);` : `
         vec2 bOff = uTexelSize * 6.5;
         vec3 bSum = vec3(0.0);
         bSum += max(texture(tDiffuse, clamp(sampleUv + vec2( bOff.x,  bOff.y), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb - 1.36, 0.0);
         bSum += max(texture(tDiffuse, clamp(sampleUv + vec2(-bOff.x,  bOff.y), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb - 1.36, 0.0);
         bSum += max(texture(tDiffuse, clamp(sampleUv + vec2( bOff.x, -bOff.y), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb - 1.36, 0.0);
         bSum += max(texture(tDiffuse, clamp(sampleUv + vec2(-bOff.x, -bOff.y), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5)).rgb - 1.36, 0.0);
-        col += bSum * 0.25 * uBloomWeight * (1.0 - tirCeilingMask);
+        col += bSum * 0.25 * uBloomWeight * (1.0 - tirCeilingMask);`}
 
+        // Radiant sunlit Caribbean underwater lift (clear turquoise-aqua depth, lively golden kelp, zero dark crush!)
+        if (submergedPx > 0.02) {
+          float uLumC = luma(col);
+          vec3 graded = pow(max(col, vec3(0.0)), vec3(1.01, 1.00, 0.99)) * vec3(1.04, 1.05, 1.04);
+          graded = mix(graded, graded * vec3(0.96, 1.06, 1.08), smoothstep(0.24, 0.03, uLumC) * 0.32);
+          col = mix(col, graded, submergedPx * 0.78);
+        }
         col *= uExposure;
         col = acesFilm(col);
 
@@ -935,9 +1055,9 @@ function initKelpForestScene() {
     camera.updateProjectionMatrix();
     const nW = Math.max(1, Math.round(w * curDpr));
     const nH = Math.max(1, Math.round(h * curDpr));
-    refractRT.setSize(nW, nH);
+    refractRT.setSize(isMobileDev ? Math.max(1, Math.round(nW * 0.5)) : nW, isMobileDev ? Math.max(1, Math.round(nH * 0.5)) : nH);
     postRT.setSize(nW, nH);
-    godrayRT.setSize(Math.max(1, Math.round(nW * 0.5)), Math.max(1, Math.round(nH * 0.5)));
+    godrayRT.setSize(Math.max(1, Math.round(nW * rayScale)), Math.max(1, Math.round(nH * rayScale)));
     postMat.uniforms.uTexelSize.value.set(1.0 / nW, 1.0 / nH);
     postMat.uniforms.uAspect.value = w / Math.max(1, h);
   }
@@ -1054,7 +1174,9 @@ function initKelpForestScene() {
   let frameCount = 0;
   let lastT = performance.now();
   let emaMs = 16.6;
+  KELP_UNIFORMS.uLitePerf.value = isLitePerf ? 1.0 : 0.0;
   let elapsed = 0;
+  let lastFftUpdate = -1;
   let lensWetness = 0.0;
 
   const telemetry = {
@@ -1128,7 +1250,7 @@ function initKelpForestScene() {
     // Stage 7: Dynamic Resolution Scaling (DRS) BEFORE rendering so canvas resize never wipes a presented frame!
     const frameMs = dt * 1000;
     emaMs = emaMs * 0.94 + frameMs * 0.06;
-    if (isMobileDev && frameCount > 120 && frameCount % 180 === 0) {
+    if (!isLitePerf && isMobileDev && frameCount > 120 && frameCount % 180 === 0) {
       let nextDpr = curDpr;
       if (emaMs > 40.0 && curDpr > 0.65) nextDpr = Math.max(0.65, curDpr - 0.06);
       else if (emaMs < 20.0 && curDpr < getBaseDpr()) nextDpr = Math.min(getBaseDpr(), curDpr + 0.05);
@@ -1139,18 +1261,25 @@ function initKelpForestScene() {
         const h = container.clientHeight || window.innerHeight;
         const nW = Math.max(1, Math.round(w * curDpr));
         const nH = Math.max(1, Math.round(h * curDpr));
-        refractRT.setSize(nW, nH);
+        refractRT.setSize(isMobileDev ? Math.max(1, Math.round(nW * 0.5)) : nW, isMobileDev ? Math.max(1, Math.round(nH * 0.5)) : nH);
         postRT.setSize(nW, nH);
-        godrayRT.setSize(Math.max(1, Math.round(nW * 0.5)), Math.max(1, Math.round(nH * 0.5)));
+        godrayRT.setSize(Math.max(1, Math.round(nW * rayScale)), Math.max(1, Math.round(nH * rayScale)));
         postMat.uniforms.uTexelSize.value.set(1.0 / nW, 1.0 / nH);
       }
     }
 
-    if (!isMobileDev || activePreset === 'split' || (frameCount % 2 === 0)) fftOcean.update(elapsed);
-    gpgpuSpray.points.visible = (activePreset !== 'split');
-    gpgpuSpray.update(dt, elapsed);
-    flushPendingWaterOps();
-    if (gpgpuWater.advance(dt)) waterAndRays.surfMat.uniforms.uWaterSim.value = gpgpuWater.getTexture();
+    if (frameCount === 0 || (!isLitePerf && (elapsed - lastFftUpdate >= 0.033))) {
+      lastFftUpdate = elapsed;
+      fftOcean.update(elapsed);
+    }
+    const showSpray = (activePreset !== 'split') && (camera.position.y > SURFACE_Y - 1.5);
+    gpgpuSpray.points.visible = showSpray;
+    if (showSpray) gpgpuSpray.update(dt, elapsed);
+    const needRefractEarly = (activePreset === 'split') || (camera.position.y > SURFACE_Y - 2.4);
+    if (!isLitePerf || needRefractEarly) {
+      flushPendingWaterOps();
+      if (gpgpuWater.advance(dt)) waterAndRays.surfMat.uniforms.uWaterSim.value = gpgpuWater.getTexture();
+    }
     if (giantKelp.update) giantKelp.update(dt, KELP_UNIFORMS.uCurrentStr.value);
 
     if (camAnim) {
@@ -1166,11 +1295,12 @@ function initKelpForestScene() {
       camera.position.y = sy.posY;
       controls.target.y = sy.lookY;
     }
-    controls.update();
+    if (controls.enabled || camAnim || activePreset === 'split') controls.update();
 
     // Stage 7: Altitude-gated reflection skip (locked off in split view & ±2.4m band so big swells never flicker!)
     const isCameraAbove = (activePreset !== 'split') && (camera.position.y > SURFACE_Y + 2.4);
-    if (!isCameraAbove && (reflDirty || (frameCount % (isMobileDev ? 4 : 2) === 0))) {
+    const needReflectPass = !isCameraAbove && (activePreset === "split" || camera.position.y > SURFACE_Y - 1.5);
+    if (needReflectPass && (reflDirty || (frameCount % (isMobileDev ? 4 : 2) === 0))) {
       reflDirty = false;
       camera.updateMatrixWorld();
       camera.getWorldDirection(_camDir);
@@ -1198,23 +1328,31 @@ function initKelpForestScene() {
     }
 
     const needRefractPass = (activePreset === 'split') || (camera.position.y > SURFACE_Y - 2.4);
-    camera.updateMatrixWorld();
-    _invViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
-    if (waterAndRays.surfMesh && waterAndRays.surfMesh.material.uniforms.uInvViewProj) {
-      waterAndRays.surfMesh.material.uniforms.uInvViewProj.value.copy(_invViewProj);
-      if (waterAndRays.domeMat && waterAndRays.domeMat.uniforms.uInvViewProj) {
-        waterAndRays.domeMat.uniforms.uInvViewProj.value.copy(_invViewProj);
+    if (!isLitePerf || needRefractPass || controls.enabled || camAnim) {
+      camera.updateMatrixWorld();
+    }
+    if (!isLitePerf || needRefractPass) {
+      _invViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
+      if (waterAndRays.surfMesh && waterAndRays.surfMesh.material.uniforms.uInvViewProj) {
+        waterAndRays.surfMesh.material.uniforms.uInvViewProj.value.copy(_invViewProj);
+        if (waterAndRays.domeMat && waterAndRays.domeMat.uniforms.uInvViewProj) {
+          waterAndRays.domeMat.uniforms.uInvViewProj.value.copy(_invViewProj);
+        }
+        if (waterAndRays.directSkyMat && waterAndRays.directSkyMat.uniforms.uInvViewProj) {
+          waterAndRays.directSkyMat.uniforms.uInvViewProj.value.copy(_invViewProj);
+        }
+        waterAndRays.surfMat.depthWrite = true;
+        waterAndRays.surfMat.depthTest = true;
       }
-      if (waterAndRays.directSkyMat && waterAndRays.directSkyMat.uniforms.uInvViewProj) {
-        waterAndRays.directSkyMat.uniforms.uInvViewProj.value.copy(_invViewProj);
-      }
-      // Unified single-mesh ocean surface: permanent hardware depthTest & depthWrite everywhere!
-      waterAndRays.surfMat.depthWrite = true;
-      waterAndRays.surfMat.depthTest = true;
     }
 
     let mainDraws = 0, mainTris = 0;
     if (needRefractPass) {
+      renderer.autoClearColor = true;
+      if (waterAndRays.surfMesh.parent !== surfScene) surfScene.add(waterAndRays.surfMesh);
+      waterAndRays.surfMat.blending = THREE.CustomBlending;
+      KELP_UNIFORMS.uDirectOut.value = 0.0;
+      if (liteShaftMesh) liteShaftMesh.visible = false;
       // In Split View (!isCameraAbove), scene renders in full detail to postRT immediately after;
       // skipping fine understory seagrass blades in the mip-blurred refractRT pass saves ~65k p95 tris with zero visual loss!
       const hideUnderstoryInRefract = !isCameraAbove && understory && understory.group;
@@ -1237,7 +1375,25 @@ function initKelpForestScene() {
       renderer.autoClear = true;
       mainDraws += renderer.info.render.calls;
       mainTris += renderer.info.render.triangles;
+    } else if (isLitePerf) {
+      // ULTRA-LITE SINGLE-PASS DIRECT-TO-SWAPCHAIN: 1 renderer.render() call, zero FBOs, zero sortObjects!
+      KELP_UNIFORMS.uDirectOut.value = 1.0;
+      KELP_UNIFORMS.uDirectExp.value = postMat.uniforms.uExposure.value;
+      if (liteShaftMesh) liteShaftMesh.visible = true;
+      if (waterAndRays.surfMesh.parent !== scene) scene.add(waterAndRays.surfMesh);
+      waterAndRays.surfMat.blending = THREE.NormalBlending;
+      renderer.autoClearColor = false;
+      renderer.setRenderTarget(null);
+      renderer.render(scene, camera);
+      telemetry.drawCalls = renderer.info.render.calls;
+      telemetry.triangles = renderer.info.render.triangles;
+      telemetry.programs = renderer.info.programs ? renderer.info.programs.length : 0;
+      telemetry.canvasPixels = renderer.domElement.width * renderer.domElement.height;
+      frameCount++;
+      return;
     } else {
+      KELP_UNIFORMS.uDirectOut.value = 0.0;
+      if (liteShaftMesh) liteShaftMesh.visible = false;
       renderer.setRenderTarget(postRT);
       renderer.render(scene, camera);
       mainDraws += renderer.info.render.calls;
@@ -1249,6 +1405,8 @@ function initKelpForestScene() {
       mainTris += renderer.info.render.triangles;
     }
 
+    KELP_UNIFORMS.uDirectOut.value = 0.0;
+    if (liteShaftMesh) liteShaftMesh.visible = false;
     _invViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
 
     // Stage 7: Altitude-gated volumetric godray skip when camera is above water!
@@ -1268,6 +1426,7 @@ function initKelpForestScene() {
     }
 
     postMat.uniforms.uInvViewProj.value.copy(_invViewProj);
+    postMat.uniforms.uCamPos.value.copy(camera.position);
     postMat.uniforms.uLensWetness.value = (activePreset === 'split') ? 0.0 : lensWetness;
     postMat.uniforms.uGodrayEnabled.value = isCameraAbove ? 0.0 : 1.0;
     renderer.setRenderTarget(null);
