@@ -569,9 +569,9 @@ function create17KelpMaterials() {
         float wrapL = pow(max(0.0, (dot(N, sunDir) + 0.36) / 1.36), 1.35);
         BakedGISample gi = sampleBakedGI(vWorldPos, N);
         float giSun = mix(0.34, 1.18, gi.sunTrans);
-        float coreShade = mix(0.46, 1.0, smoothstep(0.0, 0.52, u));
+        float coreShade = mix(0.58, 1.0, smoothstep(0.0, 0.52, u));
         vec3 sunDirect = sunCol * (0.18 + 0.82 * wrapL) * (0.42 + 0.60 * heightGlow) * giSun * mix(0.42, 1.0, gi.ao) * coreShade * uSunIntensity;
-        vec3 ambient = (gi.indirect * 0.30 + gi.floorBounce * smoothstep(0.30, -0.55, N.y) * 0.18) * mix(0.44, 1.0, gi.ao) * coreShade;
+        vec3 ambient = (gi.indirect * 0.36 + gi.floorBounce * smoothstep(0.30, -0.55, N.y) * 0.24) * mix(0.54, 1.0, gi.ao) * coreShade;
 
         // Warm translucent golden-amber backlit subsurface scattering strictly when backlit
         float thickness = mix(0.18, 1.0, pow(1.0 - abs(w), 1.6)) * mix(1.0, 0.30, smoothstep(0.12, 0.95, u));
