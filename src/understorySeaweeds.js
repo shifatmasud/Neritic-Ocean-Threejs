@@ -497,21 +497,23 @@ function createMeadowLakeUnderwaterGrassMaterial(opts = {}) {
 
         BakedGISample gi = sampleBakedGI(vFolWorldPos, fN);
         float NdotL = max(dot(fN, uSunDir), 0.0);
-        vec3 sunDirect = vec3(1.12, 1.01, 0.78) * (0.20 + 0.88 * NdotL) * mix(canopyShadow, gi.sunTrans, 0.55) * dapple * gi.ao * uSunIntensity;
-        vec3 hemiAmbient = gi.indirect * 0.86;
+        float flankShadeEel = mix(1.0, 0.62, bankMask);
+        vec3 sunDirect = vec3(1.16, 1.02, 0.74) * (0.14 + 0.92 * NdotL) * mix(canopyShadow, gi.sunTrans, 0.58) * dapple * gi.ao * flankShadeEel * uSunIntensity;
+        vec3 hemiAmbient = (gi.indirect * 0.68 + gi.floorBounce * 0.34) * mix(0.55, 1.0, gi.ao);
 
-        // Organic moving sunlight caustics on blades & roots
-        float caust = sampleOrganicCaustics(vFolWorldPos, uTime);
-        float caustFade = exp(-max(0.0, -vFolWorldPos.z - 2.0) * 0.032);
-        vec3 causticLight = vec3(0.90, 0.98, 0.86) * caust * (0.36 + 0.82 * (1.0 - bankMask)) * caustFade * 0.86;
+        // Strictly sun-ray projected & canopy-occluded caustics flowing seamlessly from seabed onto sunlit eelgrass!
+        vec3 caustW = sampleWorldCaustics(vFolWorldPos, uTime);
+        float caustFade = exp(-max(0.0, -vFolWorldPos.z - 1.5) * 0.036);
+        float eelCaustOcc = max(NdotL, 0.0) * mix(canopyShadow, gi.sunTrans, 0.62) * gi.ao;
+        vec3 causticLight = vec3(1.28, 1.40, 1.16) * caustW * eelCaustOcc * caustFade * 2.90 * uSunIntensity;
 
         // Warm honey-olive backlit SSS + wet cuticle specular sheen on upper 3D blade arcs
         float wrapL = max(dot(fN, uSunDir) * 0.65 + 0.35, 0.0);
         float bDot = clamp(dot(fV, -uSunDir), 0.0, 1.0);
         float backL = (bDot * bDot) * smoothstep(0.05, 0.88, wrapL);
-        float tipTrans = smoothstep(0.28, 0.98, vFolH);
+        float tipTrans = smoothstep(0.24, 0.98, vFolH);
         float farDetailKeep = mix(0.08, 1.0, detailKeepV);
-        vec3 sss = vec3(0.58, 0.76, 0.24) * diffCol * (0.35 + 1.35 * backL) * tipTrans * farDetailKeep * canopyShadow * uSunIntensity;
+        vec3 sss = vec3(0.76, 0.94, 0.26) * diffCol * (0.45 + 1.85 * backL) * tipTrans * farDetailKeep * mix(canopyShadow, gi.sunTrans, 0.5) * uSunIntensity;
 
         vec3 fH = normalize(uSunDir + fV);
         float cuticleArc = smoothstep(0.36, 0.66, vFolH) * (1.0 - smoothstep(0.88, 1.0, vFolH) * 0.28);
@@ -520,7 +522,7 @@ function createMeadowLakeUnderwaterGrassMaterial(opts = {}) {
         float specSheen = min(nh16 * cuticleArc * 0.20, 0.26) * farDetailKeep * canopyShadow * uSunIntensity;
 
         vec3 lit = diffCol * (sunDirect + hemiAmbient + causticLight) + sss + vec3(0.84, 0.94, 0.86) * specSheen;
-        vGrassFinalCol = applyUnderwaterFog(lit, vFolWorldPos, cameraPosition);
+        vGrassFinalCol = finishOut(applyUnderwaterFog(lit, vFolWorldPos, cameraPosition));
 
         gl_Position = projectionMatrix * viewMatrix * worldPos4;
       }
@@ -697,11 +699,11 @@ function createTexturedSeaweedMaterial(texture, sssColor, swayAmp, freq, specStr
         float giSun = mix(0.48, 1.15, gi.sunTrans);
         vec3 sunDirect = sunCol * (0.18 + 1.08 * wrapL) * giSun * mix(1.0, gi.ao, 0.55) * uSunIntensity;
         vec3 ambient = gi.indirect * 0.88 + gi.floorBounce * smoothstep(0.30, -0.5, shadeN.y) * 0.48 + vec3(0.04, 0.14, 0.16) * uSunIntensity;
-        vec3 caustRGB = sampleChromaticCaustics(vWorldPos, uTime) * (0.35 + 0.65 * max(0.0, shadeN.y * 0.5 + 0.5)) * giSun;
+        vec3 caustRGB = sampleWorldCaustics(vWorldPos, uTime) * pow(max(dot(shadeN, sunDir), 0.0), 0.85) * smoothstep(0.18, 0.86, gi.sunTrans) * gi.ao;
         vec3 sss = uSssColor * sunCol * (0.36 + 0.88 * backLight + 0.68 * rim) * smoothstep(0.10, 0.90, vUv.y) * giSun * uSunIntensity;
 
-        vec3 lit = albedo * (sunDirect + ambient + sunCol * caustRGB * 1.65 * uSunIntensity) + sss + sunCol * vec3(0.92, 0.98, 0.94) * spec;
-        fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
+        vec3 lit = albedo * (sunDirect + ambient + sunCol * vec3(1.30, 1.42, 1.22) * caustRGB * 3.10 * uSunIntensity) + sss + sunCol * vec3(0.92, 0.98, 0.94) * spec;
+        fragColor = vec4(finishOut(applyUnderwaterFog(lit, vWorldPos, cameraPosition)), 1.0);
       }
     `,
   });
@@ -721,7 +723,7 @@ export function createUnderstorySeaweeds(stalks, heroBoulders, isMobile = false)
   //    Total:  28,770 tris, C² kink-free vertex-lit shader, strictly green-area-only!
   // -----------------------------------------------------------------------
   const PATCH_SIZE_A = 11.4;
-  const TARGET_RING_A = isMobile ? 175 : 215;
+  const TARGET_RING_A = isMobile ? 140 : 215;
 
   // Authentic marine eelgrass (Zostera) emerald-olive chlorophyll palette (never bright terrestrial lawn yellow!)
   const colEmeraldHollow = new THREE.Color('#276840');
@@ -730,7 +732,7 @@ export function createUnderstorySeaweeds(stalks, heroBoulders, isMobile = false)
 
   const grassGeoA = buildLongCurvy3DGrassGeo({
     segs: 5,
-    totalBlades: 9,
+    totalBlades: isMobile ? 8 : 9,
     widthMul: 1.62,
     spreadMin: 0.18,
     spreadMax: 0.30,
@@ -809,7 +811,7 @@ export function createUnderstorySeaweeds(stalks, heroBoulders, isMobile = false)
 
   const grassSpotsB = [];
   let attempts = 0;
-  const TARGET_RING_B = isMobile ? 320 : 435;
+  const TARGET_RING_B = isMobile ? 115 : 435;
   while (grassSpotsB.length < TARGET_RING_B && attempts < 14000) {
     attempts++;
     const z = 11.6 - rng() * 38.0;

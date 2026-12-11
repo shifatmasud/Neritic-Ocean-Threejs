@@ -119,7 +119,7 @@ class KelpChains {
   }
 
   update(delta, curStr = 1.0) {
-    this.carry = Math.min(this.carry + Math.max(0, delta), STEP * 4);
+    this.carry = Math.min(this.carry + Math.max(0, delta), STEP * 1.15);
     while (this.carry >= STEP) {
       this.last.set(this.position);
       this.step(STEP, curStr);
@@ -285,19 +285,19 @@ function buildHoldfastGeometry(plants, rng) {
   return geo;
 }
 
-function create17KelpMaterials() {
+function create17KelpMaterials(isLite = false) {
   const stipeMat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     uniforms: { ...KELP_UNIFORMS },
     vertexShader: /* glsl */ `
+      ${isLite ? UNDERWATER_GLSL_COMMON : ''}
       in vec4 aP0;
       in vec4 aP1;
       in vec4 aP2;
       in vec4 aP3;
       in float aSplitRole;
 
-      out vec3 vWorldPos;
-      out vec3 vNormal;
+      ${isLite ? 'out vec3 vStipeCol;' : 'out vec3 vWorldPos; out vec3 vNormal;'}
 
       void main() {
         float t = position.x;
@@ -329,13 +329,28 @@ function create17KelpMaterials() {
         wp.y = min(11.85, wp.y);
         wp.x += (stipeSweep * mix(0.55, 3.65, sHero) + stipeSway) * isSplitStipeV;
 
+        ${isLite ? `
+        vec3 Nv = normalize(n);
+        vec3 sunDirV = getUnderSunDir();
+        vec3 sunColV = evalBeerSun(wp.y);
+        float NdotLV = max(dot(Nv, sunDirV), 0.0);
+        float hFracV = clamp(wp.y / 10.6, 0.0, 1.0);
+        vec3 baseColV = mix(vec3(0.10, 0.09, 0.02), vec3(0.32, 0.25, 0.045), smoothstep(0.0, 0.9, hFracV));
+        BakedGISample giV = sampleBakedGI(wp, Nv);
+        float giSunV = mix(0.28, 1.10, giV.sunTrans);
+        vec3 litV = baseColV * (sunColV * (0.08 + 0.96 * NdotLV) * giSunV * uSunIntensity + giV.indirect * 0.56);
+        vStipeCol = finishOut(applyUnderwaterFog(litV, wp, cameraPosition));` : `
         vWorldPos = wp;
-        vNormal = n;
+        vNormal = n;`}
         gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
       }
     `,
     fragmentShader: /* glsl */ `
       precision highp float;
+      ${isLite ? `
+      in vec3 vStipeCol;
+      out vec4 fragColor;
+      void main() { fragColor = vec4(vStipeCol, 1.0); }` : `
       ${UNDERWATER_GLSL_COMMON}
       in vec3 vWorldPos;
       in vec3 vNormal;
@@ -353,21 +368,22 @@ function create17KelpMaterials() {
         vec3 through = baseCol * 0.42 * sunCol * vec3(1.18, 0.88, 0.28) * (into * 0.90 + 0.05) * uSunIntensity;
         BakedGISample gi = sampleBakedGI(vWorldPos, N);
         float giSun = mix(0.28, 1.10, gi.sunTrans);
-        float caust = sampleOrganicCaustics(vWorldPos, uTime) * max(0.0, N.y * 0.5 + 0.5) * giSun;
-        vec3 lit = baseCol * (sunCol * (0.05 + 0.96 * NdotL) * giSun * uSunIntensity + gi.indirect * 0.54 + sunCol * caust * 0.48 * uSunIntensity) + through * giSun;
-        fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
-      }
+        vec3 caustRGB = sampleWorldCaustics(vWorldPos, uTime) * pow(max(NdotL, 0.0), 0.85) * giSun;
+        vec3 lit = baseCol * (sunCol * (0.05 + 0.96 * NdotL) * giSun * uSunIntensity + gi.indirect * 0.54 + sunCol * vec3(1.28, 1.38, 1.18) * caustRGB * 2.40 * uSunIntensity) + through * giSun;
+        fragColor = vec4(finishOut(applyUnderwaterFog(lit, vWorldPos, cameraPosition)), 1.0);
+      }`}
     `,
   });
 
-  const kelpNormalTex = loadKelpNormalTex();
+  const dummy1x1 = isLite ? (() => { const t = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1, THREE.RGBAFormat); t.needsUpdate = true; return t; })() : null;
+  const kelpNormalTex = isLite ? dummy1x1 : loadKelpNormalTex();
   const bladeMat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     side: THREE.DoubleSide,
     uniforms: {
       ...KELP_UNIFORMS,
       uKelpNormalTex: { value: kelpNormalTex },
-      uKelpSssTex: { value: loadKelpSssTex() },
+      uKelpSssTex: { value: isLite ? dummy1x1 : loadKelpSssTex() },
     },
     vertexShader: /* glsl */ `
       ${UNDERWATER_GLSL_COMMON}
@@ -378,11 +394,13 @@ function create17KelpMaterials() {
       in vec4 aOut;
       in float aSplitRole;
 
+      ${isLite ? `
+      out vec3 vFinalCol;` : `
       out vec3 vWorldPos;
       out vec3 vNormal;
       out vec3 vAcross;
       out vec2 vLeafUv;
-      out float vCaust;
+      out float vCaust;`}
 
       void main() {
         float u = position.x;
@@ -467,6 +485,7 @@ function create17KelpMaterials() {
         float lanceProfile = smoothstep(0.0, 0.05, u) * pow(max(u, 1e-4), 0.38) * pow(max(1.0 - u, 1e-4), 0.78) * 2.22;
         float splitWScale = mix(1.55, mix(1.42, 1.72, bUpper), bHeroW);
         float W = halfW * mix(baseProfile, splitWScale * lanceProfile, isSplitBladeV);
+        ${isLite ? `W *= (0.90 + 0.10 * sin(u * 18.0 + phase * 3.0)) * (1.0 - smoothstep(0.62, 1.0, u) * 0.42);` : ''}
 
         // Supple organic leaf edge undulation
         float freq = L_eff * mix(36.0, 14.5, isSplitBladeV);
@@ -497,11 +516,51 @@ function create17KelpMaterials() {
         float dU = W * 0.42 * (w * w) * freq * cos(u * freq + phase * 3.0);
         vec3 finalN = normalize(N - across * (dW / max(W, 0.004)) - T * (dU / max(L, 0.1)) * 0.30);
 
-        vWorldPos = placed;
+        ${isLite ? "" : "vWorldPos = placed;"}
+        ${isLite ? `
+        vec3 Vv = normalize(cameraPosition - placed);
+        vec3 Nv = dot(finalN, Vv) < 0.0 ? -finalN : finalN;
+        vec3 sunDirV = getUnderSunDir();
+        vec3 sunColV = evalBeerSun(placed.y);
+        float heightGlowV = smoothstep(0.05, 0.92, clamp(placed.y / 10.6, 0.0, 1.0));
+        float toTipV = mix(0.18, 1.16, smoothstep(0.0, 0.66, u));
+        float midribV = 1.0 - exp(-w * w * 14.0) * 0.26;
+        float crinkleV = 0.84 + 0.24 * sin(u * 18.0 + phase * 2.3 + w * 4.5);
+        vec3 baseBladeV = mix(vec3(0.024, 0.028, 0.005), vec3(0.155, 0.108, 0.014), 0.12 + 0.88 * heightGlowV);
+        vec3 toneV = baseBladeV * toTipV * midribV * crinkleV * 0.92 * mix(vec3(0.68, 0.56, 0.28), vec3(1.24, 0.90, 0.32), smoothstep(0.18, 0.84, u));
+        float wrapLV = pow(max(0.0, (dot(Nv, sunDirV) + 0.24) / 1.24), 1.55);
+        float giSunTransV = mix(0.55, 0.96, heightGlowV);
+        float giAoV = mix(0.62, 0.96, heightGlowV);
+        float giSunV = mix(0.24, 1.18, giSunTransV);
+        float coreShadeV = mix(0.42, 1.0, smoothstep(0.0, 0.56, u));
+        vec3 sunDirectV = sunColV * (0.14 + 0.88 * wrapLV) * mix(0.68, 1.08, heightGlowV) * giSunV * mix(0.36, 1.0, giAoV) * coreShadeV * uSunIntensity;
+        vec3 ambientV = vec3(0.055, 0.165, 0.195) * (0.42 + 0.36 * smoothstep(0.35, -0.55, Nv.y)) * mix(0.44, 1.0, giAoV) * coreShadeV;
+        float translucencyV = clamp(0.46 + 0.36 * abs(w), 0.15, 0.88);
+        vec3 sssDirV = normalize(sunDirV + Nv * 0.34);
+        float backScatterV = pow(clamp(dot(Vv, -sssDirV), 0.0, 1.0), 2.8);
+        float wrapTransV = pow(max(0.0, dot(-Nv, sunDirV) * 0.50 + 0.50), 2.2);
+        float rimTransV = pow(1.0 - max(dot(Nv, Vv), 0.0), 2.5);
+        vec3 amberGlowV = mix(toneV * 1.15, vec3(0.14, 0.095, 0.022), 0.40) * mix(vec3(2.25, 0.96, 0.02), vec3(3.45, 1.52, 0.04), translucencyV) * sunColV;
+        float sssOcclV = mix(0.28, 1.0, giAoV) * mix(0.38, 1.0, coreShadeV);
+        vec3 sssV = amberGlowV * (0.16 * wrapTransV + 2.45 * backScatterV + 1.15 * rimTransV) * translucencyV * sssOcclV * (0.28 + 0.92 * heightGlowV) * giSunV * uSunIntensity;
+        vec3 Hv = normalize(sunDirV + Vv);
+        float specV = pow(max(dot(Nv, Hv), 0.0), 42.0) * 0.72 * (0.40 + 0.60 * heightGlowV) * giSunV * uSunIntensity;
+        vec3 litBaseV = toneV * (sunDirectV + ambientV) + sssV + sunColV * vec3(0.82, 0.72, 0.32) * specV;
+        float sunIncV = pow(max(dot(Nv, sunDirV), 0.0), 0.88);
+        float backIncV = pow(max(dot(-Nv, sunDirV), 0.0), 1.15);
+        float cMaskV = smoothstep(0.18, 0.88, giSunTransV) * mix(0.12, 1.0, giAoV) * coreShadeV;
+        vec3 caustGainV = (toneV * sunColV * vec3(1.26, 1.34, 1.08) * sunIncV * 1.95 + amberGlowV * backIncV * translucencyV * sssOcclV * (0.22 + 0.68 * heightGlowV) * 0.75) * cMaskV * uSunIntensity;
+        vec3 caustRGBV = sampleWorldCaustics(placed, uTime);
+        vec3 litV = litBaseV + caustGainV * caustRGBV;
+        vec3 toV = placed - cameraPosition;
+        float dV = length(toV);
+        vec3 fogColV = getWaterVolumeColor(toV / max(dV, 0.001));
+        float fogTV = clamp(1.0 - exp(-max(0.0, dV - 3.5) * 0.034), 0.0, 0.92);
+        vFinalCol = finishOut(mix(litV, fogColV, fogTV));` : `
         vNormal = finalN;
         vAcross = across;
         vLeafUv = vec2(u, w);
-        vCaust = sampleOrganicCaustics(placed, uTime) * max(0.0, finalN.y * 0.5 + 0.5);
+        vCaust = sampleOrganicCaustics(placed, uTime) * max(0.0, finalN.y * 0.5 + 0.5);`}
 
         gl_Position = projectionMatrix * viewMatrix * vec4(placed, 1.0);
       }
@@ -513,6 +572,13 @@ function create17KelpMaterials() {
       uniform sampler2D uKelpNormalTex;
       uniform sampler2D uKelpSssTex;
 
+      ${isLite ? `
+      in vec3 vFinalCol;
+      out vec4 fragColor;
+      void main() {
+        fragColor = vec4(vFinalCol, 1.0);
+      }
+      ` : `
       in vec3 vWorldPos;
       in vec3 vNormal;
       in vec3 vAcross;
@@ -532,10 +598,10 @@ function create17KelpMaterials() {
         float toothFreq = mix(54.0, 112.0, isSplitKelpMask);
         float toothAmp  = mix(0.11, 0.042, isSplitKelpMask) * smoothstep(0.04, 0.16, u) * (1.0 - smoothstep(0.82, 0.98, u));
         // Subtle organic wave-torn margin nibbles + delicate biological serrations (kills synthetic smooth CG cutout! NB3 Box 04!)
-        float tearN = sgNoise2(vec2(u * 14.0 + vWorldPos.x * 2.3, sign(w) * 3.7 + vWorldPos.z * 2.1));
+        ${isLite ? "float tearN = 0.5 + 0.5 * sin(u * 14.0 + vWorldPos.x * 2.3 + sign(w) * 3.1);" : "float tearN = sgNoise2(vec2(u * 14.0 + vWorldPos.x * 2.3, sign(w) * 3.7 + vWorldPos.z * 2.1));"}
         float tearNotch = smoothstep(0.76, 0.94, tearN) * 0.26 * smoothstep(0.18, 0.70, u) * isSplitKelpMask;
         float serrate = (mix(0.89, 0.955, isSplitKelpMask) - tearNotch + toothAmp * sin(u * toothFreq + vWorldPos.y * 5.2 + vWorldPos.x * 3.4)) * organicTaper;
-        if (abs(w) > serrate) discard;
+        ${isLite ? "" : "if (abs(w) > serrate) discard;"}
 
         vec3 N = normalize(vNormal);
         if (!gl_FrontFacing) N = -N;
@@ -548,12 +614,12 @@ function create17KelpMaterials() {
         float close = smoothstep(14.5, 1.5, camDist);
         // Nano Banana 3 photographic corrugated Macrocystis blade tangent-space normal map!
         vec2 kelpUv = vec2(w * 0.5 + 0.5, u * 1.75 + fract(vWorldPos.x * 0.37 + vWorldPos.z * 0.29));
-        vec3 kelpNMap = texture(uKelpNormalTex, kelpUv).xyz * 2.0 - 1.0;
+        ${isLite ? "vec3 kelpNMap = vec3(0.0, 0.0, 1.0);" : "vec3 kelpNMap = texture(uKelpNormalTex, kelpUv).xyz * 2.0 - 1.0;"}
         vec3 along = normalize(cross(N, across) + vec3(0.0, 0.001, 0.0));
-        float bull1 = sgNoise2(vec2(u * 18.0 + vWorldPos.x * 1.7, w * 6.0 + vWorldPos.z * 1.7));
+        ${isLite ? "float bull1 = 0.5 + 0.5 * sin(u * 18.0 + w * 6.0 + vWorldPos.x * 1.7);" : "float bull1 = sgNoise2(vec2(u * 18.0 + vWorldPos.x * 1.7, w * 6.0 + vWorldPos.z * 1.7));"}
         float bull2 = 0.5 + 0.5 * clamp(kelpNMap.x * 0.7 + kelpNMap.y * 0.5, -0.5, 0.5);
         float midrib = exp(-w * w * 18.0);
-        float kelpSssMap = texture(uKelpSssTex, kelpUv).r;
+        ${isLite ? "float kelpSssMap = 0.62;" : "float kelpSssMap = texture(uKelpSssTex, kelpUv).r;"}
         N = normalize(N + across * (kelpNMap.x * 0.86 * close) + along * (kelpNMap.y * 0.68 * close));
 
         float blotch = 0.90 + 0.18 * bull1;
@@ -566,12 +632,13 @@ function create17KelpMaterials() {
         vec3 baseBlade = mix(vec3(0.026, 0.032, 0.008), vec3(0.175, 0.125, 0.018), 0.12 + 0.88 * heightGlow);
         vec3 tone = baseBlade * blotch * middle * edge * toTip * mix(0.58, 1.18, kelpSssMap);
 
-        float wrapL = pow(max(0.0, (dot(N, sunDir) + 0.36) / 1.36), 1.35);
+        float wrapL = pow(max(0.0, (dot(N, sunDir) + 0.28) / 1.28), 1.48);
         BakedGISample gi = sampleBakedGI(vWorldPos, N);
-        float giSun = mix(0.34, 1.18, gi.sunTrans);
-        float coreShade = mix(0.58, 1.0, smoothstep(0.0, 0.52, u));
-        vec3 sunDirect = sunCol * (0.18 + 0.82 * wrapL) * (0.42 + 0.60 * heightGlow) * giSun * mix(0.42, 1.0, gi.ao) * coreShade * uSunIntensity;
-        vec3 ambient = (gi.indirect * 0.36 + gi.floorBounce * smoothstep(0.30, -0.55, N.y) * 0.24) * mix(0.54, 1.0, gi.ao) * coreShade;
+        float giSun = mix(0.24, 1.26, gi.sunTrans);
+        float coreShade = mix(0.44, 1.0, smoothstep(0.0, 0.56, u));
+        float lowerDepthShadow = mix(0.72, 1.12, heightGlow);
+        vec3 sunDirect = sunCol * (0.18 + 0.92 * wrapL) * lowerDepthShadow * giSun * mix(0.38, 1.0, gi.ao) * coreShade * uSunIntensity;
+        vec3 ambient = (gi.indirect * 0.44 + gi.floorBounce * smoothstep(0.35, -0.55, N.y) * 0.44) * mix(0.46, 1.0, gi.ao) * coreShade;
 
         // Warm translucent golden-amber backlit subsurface scattering strictly when backlit
         float thickness = mix(0.18, 1.0, pow(1.0 - abs(w), 1.6)) * mix(1.0, 0.30, smoothstep(0.12, 0.95, u));
@@ -581,7 +648,7 @@ function create17KelpMaterials() {
         float wrapTrans = pow(max(0.0, dot(-N, sunDir) * 0.50 + 0.50), 2.2);
         float rimTrans = pow(1.0 - max(dot(N, V), 0.0), 2.4);
         float isSplitKelp = 0.0; // Unified single scene
-        vec3 baseSssTint = mix(vec3(2.55, 1.06, 0.02), vec3(3.65, 1.66, 0.04), translucency);
+        vec3 baseSssTint = mix(vec3(2.95, 1.24, 0.02), vec3(4.35, 1.98, 0.05), translucency);
         vec3 splitSssTint = mix(vec3(1.45, 0.98, 0.24), vec3(2.15, 1.44, 0.32), translucency);
         vec3 sssTint = mix(baseSssTint, splitSssTint, isSplitKelp) * sunCol;
         vec3 amberGlow = mix(tone * 1.35, vec3(0.19, 0.14, 0.04), 0.44) * sssTint;
@@ -590,7 +657,7 @@ function create17KelpMaterials() {
         float farRightDim = mix(1.0, 0.78, smoothstep(6.2, 9.6, vWorldPos.x) * isSplitKelp);
         float upperCanopyLit = smoothstep(7.6, 11.3, vWorldPos.y) * smoothstep(-0.5, 2.6, vWorldPos.x);
         // Organic 2D crinkled Macrocystis bullation (kills linear pinstripes!) + warm translucent olive-amber undersides (kills charcoal backs!)
-        float orgBull = sgNoise2(vec2(u * 24.0 + vWorldPos.y * 1.8, w * 9.0 + sin(u * 14.0) * 0.6));
+        ${isLite ? "float orgBull = 0.5 + 0.5 * cos(u * 20.0 + vWorldPos.y * 1.8 + w * 8.0);" : "float orgBull = sgNoise2(vec2(u * 24.0 + vWorldPos.y * 1.8, w * 9.0 + sin(u * 14.0) * 0.6));"}
         float crinkleShade = mix(0.76, 1.14, orgBull * 0.52 + bull2 * 0.48);
         tone *= mix(0.86, 1.08, crinkleShade);
         vec3 oliveOchre = mix(vec3(0.38, 0.34, 0.13), vec3(0.92, 0.58, 0.16), upperCanopyLit);
@@ -602,21 +669,26 @@ function create17KelpMaterials() {
         float splitUpperSss = mix(0.46, 1.24, upperCanopyLit) * mix(0.80, 1.14, orgBull) * edgeThin;
         // Soft margin rolloff strictly inside Split View eliminates stair-stepped bright aliased edge pixels! (Box 2!)
         float marginAA = mix(1.0, smoothstep(serrate, max(serrate - 0.16, 0.0), abs(w)), isSplitKelp);
-        vec3 sss = amberGlow * (0.16 * wrapTrans + 4.10 * backScatter + 1.85 * rimTrans * marginAA) * translucency * sssOccl * (0.36 + 0.92 * heightGlow) * giSun * mix(1.0, splitUpperSss, isSplitKelp) * uSunIntensity;
+        vec3 sss = amberGlow * (0.22 * wrapTrans + 4.95 * backScatter + 2.25 * rimTrans * marginAA) * translucency * sssOccl * (0.30 + 1.12 * heightGlow) * giSun * mix(1.0, splitUpperSss, isSplitKelp) * uSunIntensity;
 
         // Crisp wet mucilage specular highlight (margin-softened to prevent jagged edge sparkles!)
         vec3 H = normalize(sunDir + V);
         float spec = pow(max(dot(N, H), 0.0), 48.0) * mix(1.12, 0.48, isSplitKelp) * marginAA * (0.42 + 0.58 * heightGlow) * giSun * uSunIntensity;
 
-        float bladeCaust = max(vCaust, sampleOrganicCaustics(vWorldPos, uTime) * (0.40 + 0.60 * wrapL));
-        vec3 caustCol = sunCol * bladeCaust * giSun * mix(0.15, 1.0, gi.ao) * coreShade * 1.15 * uSunIntensity;
-        vec3 lit = tone * (sunDirect + ambient + caustCol) + sss + sunCol * vec3(0.86, 0.76, 0.38) * spec;
+        // Strictly sun-ray projected caustics: zero pasted floor on shadowed backsides, crisp focus on sun-facing folds + soft backlit transmission!
+        vec3 bladeCaustRGB = sampleWorldCaustics(vWorldPos, uTime);
+        float sunIncidence = pow(max(dot(N, sunDir), 0.0), 0.85);
+        float backIncidence = pow(max(dot(-N, sunDir), 0.0), 1.15);
+        float caustShadowMask = smoothstep(0.18, 0.88, gi.sunTrans) * mix(0.12, 1.0, gi.ao) * coreShade;
+        vec3 caustCol = sunCol * vec3(1.32, 1.42, 1.16) * bladeCaustRGB * sunIncidence * caustShadowMask * 2.35 * uSunIntensity;
+        vec3 caustTrans = amberGlow * bladeCaustRGB * backIncidence * translucency * sssOccl * (0.25 + 0.75 * heightGlow) * caustShadowMask * 0.95 * uSunIntensity;
+        vec3 lit = tone * (sunDirect + ambient + caustCol) + sss + caustTrans + sunCol * vec3(0.86, 0.76, 0.38) * spec;
         vec3 foggedKelp = applyUnderwaterFog(lit, vWorldPos, cameraPosition);
         // Soften distant background kelp smoothly into the teal water column in Split View
         float bgHaze = isSplitKelp * smoothstep(14.5, 29.0, length(vWorldPos - cameraPosition)) * 0.36;
         vec3 bgTeal = getWaterVolumeColor(normalize(vWorldPos - cameraPosition)) * vec3(0.16, 0.56, 0.62);
-        fragColor = vec4(mix(foggedKelp, bgTeal, bgHaze), 1.0);
-      }
+        fragColor = vec4(finishOut(mix(foggedKelp, bgTeal, bgHaze)), 1.0);
+      }`}
     `,
   });
 
@@ -686,7 +758,7 @@ function create17KelpMaterials() {
         BakedGISample gi = sampleBakedGI(vWorldPos, N);
         float giSun = mix(0.30, 1.10, gi.sunTrans);
         vec3 lit = col * (sunCol * (0.06 + 0.96 * NdotL) * giSun * uSunIntensity + gi.indirect * 0.48) + floatSss * giSun + sunCol * vec3(1.0, 0.95, 0.65) * spec * giSun;
-        fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
+        fragColor = vec4(finishOut(applyUnderwaterFog(lit, vWorldPos, cameraPosition)), 1.0);
       }
     `,
   });
@@ -720,9 +792,9 @@ function create17KelpMaterials() {
         vec3 col = vec3(0.16, 0.13, 0.04) * mottle;
         BakedGISample gi = sampleBakedGI(vWorldPos, N);
         float giSun = mix(0.24, 1.05, gi.sunTrans);
-        float caust = sampleOrganicCaustics(vWorldPos, uTime) * max(0.0, N.y * 0.5 + 0.5) * giSun;
-        vec3 lit = col * (sunCol * (0.06 + 0.94 * NdotL) * giSun * gi.ao * uSunIntensity + gi.indirect * 0.60 + sunCol * caust * 0.48 * uSunIntensity);
-        fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
+        vec3 caustRGB = sampleWorldCaustics(vWorldPos, uTime) * pow(max(NdotL, 0.0), 0.85) * giSun;
+        vec3 lit = col * (sunCol * (0.06 + 0.94 * NdotL) * giSun * gi.ao * uSunIntensity + gi.indirect * 0.60 + sunCol * vec3(1.28, 1.38, 1.18) * caustRGB * 2.40 * uSunIntensity);
+        fragColor = vec4(finishOut(applyUnderwaterFog(lit, vWorldPos, cameraPosition)), 1.0);
       }
     `,
   });
@@ -730,7 +802,7 @@ function create17KelpMaterials() {
   return { stipeMat, bladeMat, floatMat, rootMat };
 }
 
-function buildKelpSet(stipesMeta, chains, nodes, near, rng) {
+function buildKelpSet(stipesMeta, chains, nodes, near, rng, isLite = false) {
   const stipeCount = stipesMeta.length;
   const segments = stipeCount * (nodes - 1);
 
@@ -792,8 +864,9 @@ function buildKelpSet(stipesMeta, chains, nodes, near, rng) {
     const meta = stipesMeta[i];
     const baseRole = stipeRoles[i];
     // Dense count in Split View (4 blades/node near, 3 far) while j>=2 is culled in Air/Underwater via +10.0 role tag!
-    const perNode = (baseRole > 0.5) ? (near ? 4 : 3) : 2;
+    const perNode = isLite ? (near ? 2 : 1) : ((baseRole > 0.5) ? (near ? 4 : 3) : 2);
     for (let k = 1; k < nodes; k++) {
+      if (isLite && !near && (k % 2 === 0)) continue;
       for (let j = 0; j < perNode; j++) {
         const tip = k / (nodes - 1);
         const crownTaper = tip > 0.76 ? (1.0 - ((tip - 0.76) / 0.24) * 0.58) : 1.0;
@@ -814,7 +887,7 @@ function buildKelpSet(stipesMeta, chains, nodes, near, rng) {
   }
 
   // Smooth curvy ribbons (along=7 near, along=4 far) with across=1 quad-strip -> 2x dense blades within mobile <200k tri budget!
-  const along = near ? 10 : 5;
+  const along = isLite ? (near ? 4 : 2) : (near ? 10 : 5);
   const across = 1;
   const leafPts = [];
   const leafIdx = [];
@@ -898,8 +971,8 @@ function fillKelpSet(built) {
       e3[o] = p[q3]; e3[o + 1] = p[q3 + 1]; e3[o + 2] = p[q3 + 2];
       const tipFrac1 = k / last;
       const tipFrac2 = (k + 1) / last;
-      e1[o + 3] = (0.030 - 0.012 * Math.min(1, k / 6)) * (1.0 - 0.45 * Math.pow(tipFrac1, 3.0)) * thick;
-      e2[o + 3] = (0.030 - 0.012 * Math.min(1, (k + 1) / 6)) * (1.0 - 0.45 * Math.pow(tipFrac2, 3.0)) * thick;
+      e1[o + 3] = (0.030 - 0.012 * Math.min(1, k / 6)) * (1.0 - 0.45 * (tipFrac1 * tipFrac1 * tipFrac1)) * thick;
+      e2[o + 3] = (0.030 - 0.012 * Math.min(1, (k + 1) / 6)) * (1.0 - 0.45 * (tipFrac2 * tipFrac2 * tipFrac2)) * thick;
       o += 4;
     }
   }
@@ -929,7 +1002,7 @@ function fillKelpSet(built) {
   outAttr.needsUpdate = true;
 }
 
-export function createGiantKelpForest() {
+export function createGiantKelpForest(isLite = false) {
   const group = new THREE.Group();
   const rng = createRng(774411);
 
@@ -1030,12 +1103,12 @@ export function createGiantKelpForest() {
   const nearChains = new KelpChains(nearSpecs, NEAR_NODES, getSeabedY, 160);
   const farChains  = new KelpChains(farSpecs,  FAR_NODES,  getSeabedY, 120);
 
-  const nearBuilt = buildKelpSet(nearMeta, nearChains, NEAR_NODES, true, rng);
-  const farBuilt  = buildKelpSet(farMeta,  farChains,  FAR_NODES,  false, rng);
+  const nearBuilt = buildKelpSet(nearMeta, nearChains, NEAR_NODES, true, rng, isLite);
+  const farBuilt  = buildKelpSet(farMeta,  farChains,  FAR_NODES,  false, rng, isLite);
   fillKelpSet(nearBuilt);
   fillKelpSet(farBuilt);
 
-  const { stipeMat, bladeMat, floatMat, rootMat } = create17KelpMaterials();
+  const { stipeMat, bladeMat, floatMat, rootMat } = create17KelpMaterials(isLite);
 
   const addMesh = (geo, mat, inRefl = true) => {
     const m = new THREE.Mesh(geo, mat);
@@ -1049,14 +1122,17 @@ export function createGiantKelpForest() {
 
   addMesh(nearBuilt.tubeGeo,  stipeMat);
   addMesh(nearBuilt.leafGeo,  bladeMat);
-  addMesh(nearBuilt.floatGeo, floatMat, false);
-  addMesh(farBuilt.tubeGeo,   stipeMat);
-  addMesh(farBuilt.leafGeo,   bladeMat);
+  if (!isLite) addMesh(nearBuilt.floatGeo, floatMat, false);
+  if (!isLite) addMesh(farBuilt.tubeGeo, stipeMat);
+  if (!isLite) addMesh(farBuilt.leafGeo,   bladeMat);
 
-  const holdfastGeo = buildHoldfastGeometry(stalks, rng);
-  addMesh(holdfastGeo, rootMat, false);
+  if (!isLite) {
+    const holdfastGeo = buildHoldfastGeometry(stalks, rng);
+    addMesh(holdfastGeo, rootMat, false);
+  }
 
   function update(dt, curStr = 1.0) {
+    if (isLite) return;
     nearChains.update(dt, curStr);
     farChains.update(dt, curStr);
     fillKelpSet(nearBuilt);
