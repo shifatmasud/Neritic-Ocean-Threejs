@@ -87,7 +87,7 @@ export function getSeagrassPatchMask(x, z) {
   const n1 = jsNoise2(x * 0.26 + 3.1, z * 0.26 + 1.7);
   const n2 = jsNoise2(x * 0.74 - 2.4, z * 0.74 + 4.3);
   const patchN = n1 * 0.62 + n2 * 0.38;
-  const wobble = (n1 - 0.5) * 2.4;
+  const wobble = (n1 - 0.5) * 3.5 + (n2 - 0.5) * 1.4;
   const distFromPath = Math.abs(x - cx + wobble);
   const flankBias = smoothstep(0.85, 3.3, distFromPath);
   const edgePatch = smoothstep(0.42, 0.66, patchN) * smoothstep(0.22, 1.35, distFromPath);
@@ -253,7 +253,7 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
       float cumDens = 0.0;
       vec3 cumCol = vec3(1.0);
 
-      if ((base2 * 0.77 + 0.23) * macroGain > 0.42) {
+      if ((base2 * 0.77 + 0.23) * macroGain > 0.28) {
         vec2 q3 = rot * q2 * 2.24 + vec2(-2.11, 1.49);
         float o3 = sgNoise2(q3);
         vec2 q4 = rot * q3 * 2.28 + vec2(1.37, 2.83);
@@ -261,20 +261,22 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
         vec2 q5 = rot * q4 * 2.15 + vec2(-1.83, 2.41);
         float o5 = sgNoise2(q5);
         float fbm5 = 0.34 * o1 + 0.26 * o2 + 0.19 * o3 + 0.13 * o4 + 0.08 * o5;
-        cumDens = smoothstep(0.42, 0.56, fbm5 * macroGain);
+        cumDens = smoothstep(0.41, 0.62, fbm5 * macroGain);
 
-        if (cumDens > 0.008) {
+        if (cumDens > 0.005) {
           vec2 sunStep = normalize(uSunDir.xz + vec2(0.01, -0.01)) * 0.16;
           vec2 qs = q + sunStep;
           float s1 = sgNoise2(qs);
           float s2 = sgNoise2(rot * qs * 2.06 + vec2(1.73, -2.27));
           float sun2 = 0.64 * s1 + 0.36 * s2;
-          float litTop = clamp(0.54 + (base2 - sun2) * 3.35 + (1.0 - cumDens) * 0.16, 0.0, 1.0);
+          float litTop = clamp(0.60 + (base2 - sun2) * 2.85 + (1.0 - cumDens) * 0.28, 0.0, 1.0);
 
-          vec3 cloudShadow = mix(vec3(0.38, 0.49, 0.65), vec3(0.60, 0.70, 0.82), elev);
-          vec3 cloudLit    = vec3(1.30, 1.29, 1.25);
-          cumCol = mix(cloudShadow, cloudLit, smoothstep(0.14, 0.84, litTop));
-          cumCol += vec3(0.24, 0.21, 0.14) * pow(max(sunAlign, 1e-4), 5.0) * (1.0 - cumDens * 0.42);
+          vec3 cloudShadow = mix(vec3(0.64, 0.74, 0.86), vec3(0.78, 0.86, 0.94), elev);
+          vec3 cloudLit    = vec3(1.26, 1.25, 1.22);
+          cumCol = mix(cloudShadow, cloudLit, smoothstep(0.12, 0.82, litTop));
+          // Silver-lining atmospheric edge scatter so thin cloud rims never form dark outlines
+          cumCol = mix(max(sky / max(uSunIntensity, 0.01), vec3(0.86, 0.92, 0.97)), cumCol, smoothstep(0.02, 0.34, cumDens));
+          cumCol += vec3(0.22, 0.20, 0.14) * pow(max(sunAlign, 1e-4), 5.0) * (1.0 - cumDens * 0.42);
         }
       }
 
@@ -300,7 +302,7 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
     float n1 = sgNoise2(xz * 0.26 + vec2(3.1, 1.7));
     float n2 = sgNoise2(xz * 0.74 + vec2(-2.4, 4.3));
     float patchN = n1 * 0.62 + n2 * 0.38;
-    float wobble = (n1 - 0.5) * 2.4;
+    float wobble = (n1 - 0.5) * 3.5 + (n2 - 0.5) * 1.4;
     float distFromPath = abs(xz.x - cx + wobble);
     float flankBias = smoothstep(0.85, 3.3, distFromPath);
     float edgePatch = smoothstep(0.42, 0.66, patchN) * smoothstep(0.22, 1.35, distFromPath);
@@ -345,12 +347,12 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
     float w1 = sin(q1.x * 2.45 + sin(q1.y * 2.15)) * cos(q1.y * 2.55 - cos(q1.x * 1.95));
     float w2 = sin(q2.x * 2.75 - cos(q2.y * 2.25)) * cos(q2.y * 2.45 + sin(q2.x * 2.05));
     float focalBlur = clamp(abs(depth - 4.2) / 9.0, 0.0, 1.0);
-    float sharp = mix(7.2, 4.0, focalBlur);
+    float sharp = mix(10.5, 6.0, focalBlur);
     float r1 = pow(clamp(1.0 - abs(w1), 1e-4, 1.0), sharp);
     float r2 = pow(clamp(1.0 - abs(w2), 1e-4, 1.0), sharp);
-    float nodes = pow(clamp(1.0 - abs(w1 + w2) * 0.5, 1e-4, 1.0), sharp * 1.12) * 0.80;
-    float focusEnv = smoothstep(0.25, 1.4, depth) * mix(1.0, 0.68, smoothstep(5.5, 12.2, depth));
-    return (r1 * 0.44 + r2 * 0.42 + nodes * 0.72) * 0.92 * focusEnv * uCausticStr;
+    float nodes = pow(clamp(1.0 - abs(w1 + w2) * 0.5, 1e-4, 1.0), sharp * 1.18) * 0.90;
+    float focusEnv = smoothstep(0.25, 1.4, depth) * mix(1.0, 0.72, smoothstep(5.5, 12.2, depth));
+    return (r1 * 0.50 + r2 * 0.48 + nodes * 0.84) * 1.08 * focusEnv * uCausticStr;
   }
 
   float sampleOrganicCaustics(vec3 worldPos, float t) {
