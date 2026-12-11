@@ -133,22 +133,24 @@ export function createMarineLife() {
         vec3 sunCol = evalBeerSun(vWorldPos.y);
         vec3 H = normalize(sunDir + V);
 
-        vec3 dorsalCol   = vec3(0.010, 0.036, 0.068);
-        vec3 silverFlank = vec3(0.56, 0.72, 0.78);
-        vec3 albedo = mix(silverFlank, dorsalCol, smoothstep(-0.02, 0.05, vLocalY));
+        // Crisp 3D metallic sardine: dark charcoal-navy dorsal back + bright silvery-white directional sunlit flank!
+        vec3 dorsalCol   = vec3(0.008, 0.024, 0.032);
+        vec3 silverFlank = vec3(0.088, 0.132, 0.146);
+        vec3 albedo = mix(silverFlank, dorsalCol, smoothstep(-0.038, 0.014, vLocalY));
 
         float NdotL = max(dot(N, sunDir), 0.0);
-        float flankGlint = pow(1.0 - max(dot(N, V), 0.0), 2.2) * 0.35;
-        float spec = pow(max(dot(N, H), 0.0), 42.0) * 1.65;
+        float bellyMask = smoothstep(0.020, -0.045, vLocalY);
+        float scaleFlash = pow(max(dot(N, H), 1e-4), 95.0) * 1.85 * (0.35 + 0.65 * bellyMask);
+        float flankSheen = pow(max(NdotL, 1e-4), 2.2) * 0.42 * (0.30 + 0.70 * bellyMask);
 
         BakedGISample gi = sampleBakedGI(vWorldPos, N);
-        float giSun = mix(0.45, 1.18, gi.sunTrans);
-        vec3 bellyBounce = gi.floorBounce * smoothstep(0.25, -0.55, N.y) * 0.58;
-        vec3 lit = albedo * (sunCol * (0.18 + 0.82 * NdotL) * giSun * uSunIntensity + gi.indirect * 0.85 + bellyBounce)
-                 + sunCol * vec3(0.92, 1.00, 1.00) * (spec + flankGlint) * giSun * uSunIntensity;
+        float giSun = mix(0.35, 1.12, gi.sunTrans);
+        float topSheen = smoothstep(3.8, 6.2, vWorldPos.y) * 0.22;
+        vec3 lit = albedo * (sunCol * (0.05 + 0.80 * NdotL) * giSun * uSunIntensity + gi.indirect * 0.04)
+                 + sunCol * vec3(0.88, 0.98, 1.04) * (scaleFlash + flankSheen + topSheen) * giSun * uSunIntensity;
 
         vec3 fogged = applyUnderwaterFog(lit, vWorldPos, cameraPosition);
-        fragColor = vec4(mix(lit, fogged, 0.76), 1.0);
+        fragColor = vec4(mix(lit * 0.88, fogged * 0.94, 0.44), 1.0);
       }
     `,
   });
