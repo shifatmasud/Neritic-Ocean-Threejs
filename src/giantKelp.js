@@ -64,7 +64,7 @@ class KelpChains {
     this.specs = specs;
     this.nodes = nodes;
     this.ground = groundFn;
-    this.softBuoyTop = SURFACE_Y - 1.55;
+    this.softBuoyTop = SURFACE_Y - 0.55;
     this.dragRoot = 1.6;
     this.dragTip = 2.9;
     this.time = 0;
@@ -312,7 +312,7 @@ function create17KelpMaterials() {
         vec3 side = normalize(cross(T, ref));
         vec3 bi = cross(side, T);
         vec3 n = side * cos(ang) + bi * sin(ang);
-        float isSplitStipeV = step(abs(cameraPosition.y - 12.2), 2.4);
+        float isSplitStipeV = 0.0; // Unified single scene
         if (isSplitStipeV > 0.5 && aSplitRole < 0.5) {
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           return;
@@ -326,7 +326,7 @@ function create17KelpMaterials() {
         float stipeRise = smoothstep(6.2, 10.8, centre.y);
         float stipeSweep = pow(smoothstep(5.4, 11.0, centre.y), 1.55);
         float stipeSway = (sin(centre.y * 0.72 + centre.z * 0.45) * 0.34 + cos(centre.y * 1.28 - centre.x * 0.35) * 0.14) * smoothstep(1.2, 5.5, centre.y);
-        wp.y = mix(wp.y, min(12.15, wp.y + stipeRise * mix(1.15, 2.85, sHero)), isSplitStipeV);
+        wp.y = min(11.85, wp.y);
         wp.x += (stipeSweep * mix(0.55, 3.65, sHero) + stipeSway) * isSplitStipeV;
 
         vWorldPos = wp;
@@ -393,7 +393,7 @@ function create17KelpMaterials() {
 
         vec3 axis = normalize(aAxis.xyz + vec3(0.0, 1e-4, 0.0));
         vec3 outward = normalize(aOut.xyz + vec3(1e-4, 0.0, 0.0));
-        float isSplitBladeV = step(abs(cameraPosition.y - 12.2), 2.4);
+        float isSplitBladeV = 0.0; // Unified single scene
         float isSplitOnlyBlade = step(5.0, aSplitRole);
         float cleanRole = aSplitRole - isSplitOnlyBlade * 10.0;
         if ((isSplitBladeV > 0.5 && cleanRole < 0.5) || (isSplitBladeV < 0.5 && isSplitOnlyBlade > 0.5)) {
@@ -489,10 +489,10 @@ function create17KelpMaterials() {
         float splitCanopySweep = pow(smoothstep(5.4, 11.0, anchorY), 1.55);
         float bladeStipeSway = (sin(anchorY * 0.72 + aBase.z * 0.45) * 0.34 + cos(anchorY * 1.28 - aBase.x * 0.35) * 0.14) * smoothstep(1.2, 5.5, anchorY);
         float liftedAnchorY = min(12.15, anchorY + splitCanopyRise * mix(1.15, 2.85, bHero));
-        placed.y = mix(placed.y, min(12.17, placed.y + (liftedAnchorY - anchorY)), isSplitBladeV);
+        placed.y = min(11.85, placed.y);
         placed.x += (splitCanopySweep * mix(0.55, 3.65, bHero) + bladeStipeSway) * isSplitBladeV;
 
-        float dW = W * 0.84 * w * sin(u * freq + phase * 3.0)
+        float dW = W * 0.52 * w * sin(u * freq + phase * 3.0)
                  - W * 0.45 * sin(u * freq * 2.7) * sin(w * 9.0);
         float dU = W * 0.42 * (w * w) * freq * cos(u * freq + phase * 3.0);
         vec3 finalN = normalize(N - across * (dW / max(W, 0.004)) - T * (dU / max(L, 0.1)) * 0.30);
@@ -523,7 +523,7 @@ function create17KelpMaterials() {
       void main() {
         float u = vLeafUv.x;
         float w = vLeafUv.y;
-        float isSplitKelpMask = step(abs(cameraPosition.y - 12.2), 2.4);
+        float isSplitKelpMask = 0.0; // Unified single scene
         // Organic serrated/ruffled Macrocystis blade margin (0 extra tris!)
         // In Split View: crisp lanceolate whip-tip taper + fine biological marginal denticles matching TARGET!
         float baseTaper  = 1.0 - smoothstep(0.62, 1.0, u) * 0.42;
@@ -562,17 +562,16 @@ function create17KelpMaterials() {
         float toTip = mix(0.14, 1.16, smoothstep(0.0, 0.66, u));
         float heightGlow = smoothstep(0.05, 0.92, clamp(vWorldPos.y / 10.6, 0.0, 1.0));
 
-        // Smooth olive-brown shadow falloff -> rich backlit honey-amber upper canopy (zero harsh black blotches!)
-        vec3 baseBlade = mix(vec3(0.002, 0.004, 0.001), vec3(0.165, 0.118, 0.014), 0.05 + 0.95 * heightGlow);
-        vec3 tone = baseBlade * blotch * middle * edge * toTip * mix(0.46, 1.18, kelpSssMap);
+        // Rich translucent olive-amber Macrocystis blade shading (eliminates harsh black zebra shadow-banding!)
+        vec3 baseBlade = mix(vec3(0.026, 0.032, 0.008), vec3(0.175, 0.125, 0.018), 0.12 + 0.88 * heightGlow);
+        vec3 tone = baseBlade * blotch * middle * edge * toTip * mix(0.58, 1.18, kelpSssMap);
 
-        float isSplitWrap = step(abs(cameraPosition.y - 12.2), 2.4);
-        float wrapL = pow(max(0.0, (dot(N, sunDir) + mix(0.02, 0.42, isSplitWrap)) / mix(1.02, 1.42, isSplitWrap)), mix(1.72, 1.32, isSplitWrap));
+        float wrapL = pow(max(0.0, (dot(N, sunDir) + 0.36) / 1.36), 1.35);
         BakedGISample gi = sampleBakedGI(vWorldPos, N);
-        float giSun = mix(0.20, 1.18, gi.sunTrans);
-        float coreShade = mix(0.05, 1.0, smoothstep(0.0, 0.68, u));
-        vec3 sunDirect = sunCol * (0.001 + 0.88 * wrapL) * (0.16 + 0.86 * heightGlow) * giSun * mix(0.03, 1.0, gi.ao) * coreShade * uSunIntensity;
-        vec3 ambient = (gi.indirect * 0.018 + gi.floorBounce * smoothstep(0.30, -0.55, N.y) * 0.012) * mix(0.08, 1.0, gi.ao) * coreShade;
+        float giSun = mix(0.34, 1.18, gi.sunTrans);
+        float coreShade = mix(0.46, 1.0, smoothstep(0.0, 0.52, u));
+        vec3 sunDirect = sunCol * (0.18 + 0.82 * wrapL) * (0.42 + 0.60 * heightGlow) * giSun * mix(0.42, 1.0, gi.ao) * coreShade * uSunIntensity;
+        vec3 ambient = (gi.indirect * 0.30 + gi.floorBounce * smoothstep(0.30, -0.55, N.y) * 0.18) * mix(0.44, 1.0, gi.ao) * coreShade;
 
         // Warm translucent golden-amber backlit subsurface scattering strictly when backlit
         float thickness = mix(0.18, 1.0, pow(1.0 - abs(w), 1.6)) * mix(1.0, 0.30, smoothstep(0.12, 0.95, u));
@@ -581,7 +580,7 @@ function create17KelpMaterials() {
         float backScatter = pow(clamp(dot(V, -sssDir), 0.0, 1.0), 2.6);
         float wrapTrans = pow(max(0.0, dot(-N, sunDir) * 0.50 + 0.50), 2.2);
         float rimTrans = pow(1.0 - max(dot(N, V), 0.0), 2.4);
-        float isSplitKelp = step(abs(cameraPosition.y - 12.2), 2.4);
+        float isSplitKelp = 0.0; // Unified single scene
         vec3 baseSssTint = mix(vec3(2.55, 1.06, 0.02), vec3(3.65, 1.66, 0.04), translucency);
         vec3 splitSssTint = mix(vec3(1.45, 0.98, 0.24), vec3(2.15, 1.44, 0.32), translucency);
         vec3 sssTint = mix(baseSssTint, splitSssTint, isSplitKelp) * sunCol;
@@ -592,7 +591,8 @@ function create17KelpMaterials() {
         float upperCanopyLit = smoothstep(7.6, 11.3, vWorldPos.y) * smoothstep(-0.5, 2.6, vWorldPos.x);
         // Organic 2D crinkled Macrocystis bullation (kills linear pinstripes!) + warm translucent olive-amber undersides (kills charcoal backs!)
         float orgBull = sgNoise2(vec2(u * 24.0 + vWorldPos.y * 1.8, w * 9.0 + sin(u * 14.0) * 0.6));
-        float crinkleShade = mix(0.76, 1.12, orgBull * 0.52 + bull2 * 0.48);
+        float crinkleShade = mix(0.76, 1.14, orgBull * 0.52 + bull2 * 0.48);
+        tone *= mix(0.86, 1.08, crinkleShade);
         vec3 oliveOchre = mix(vec3(0.38, 0.34, 0.13), vec3(0.92, 0.58, 0.16), upperCanopyLit);
         float liftedShadeDepth = mix(0.68, 1.05, smoothstep(0.05, 0.80, wrapL));
         tone = mix(tone, max(tone * oliveOchre * liftedShadeDepth * crinkleShade * farRightDim, vec3(0.022, 0.020, 0.006)), isSplitKelp * 0.95);
@@ -637,7 +637,7 @@ function create17KelpMaterials() {
         vec3 along = normalize(axis * 0.55 + normalize(aOut.xyz + vec3(1e-4, 0.0, 0.0)) * 0.85);
         vec3 flatDir = normalize(cross(axis, aOut.xyz) + vec3(1e-4, 0.0, 0.0));
         vec3 third = cross(along, flatDir);
-        float isSplitFloatV = step(abs(cameraPosition.y - 12.2), 2.4);
+        float isSplitFloatV = 0.0; // Unified single scene
         float isSplitOnlyFlt = step(5.0, aSplitRole);
         float cleanFltRole = aSplitRole - isSplitOnlyFlt * 10.0;
         if ((isSplitFloatV > 0.5 && cleanFltRole < 0.5) || (isSplitFloatV < 0.5 && isSplitOnlyFlt > 0.5)) {
@@ -655,7 +655,7 @@ function create17KelpMaterials() {
         float fltRise = smoothstep(6.2, 10.8, aBase.y);
         float fltSweep = pow(smoothstep(5.4, 11.0, aBase.y), 1.55);
         float fltSway = (sin(aBase.y * 0.72 + aBase.z * 0.45) * 0.34 + cos(aBase.y * 1.28 - aBase.x * 0.35) * 0.14) * smoothstep(1.2, 5.5, aBase.y);
-        wp.y = mix(wp.y, min(12.15, wp.y + fltRise * mix(1.15, 2.85, fHero)), isSplitFloatV);
+        wp.y = min(11.85, wp.y);
         wp.x += (fltSweep * mix(0.55, 3.65, fHero) + fltSway) * isSplitFloatV;
         vec3 n = normalize(along * position.y + flatDir * position.x + third * position.z);
         vWorldPos = wp;
@@ -935,16 +935,16 @@ export function createGiantKelpForest() {
 
   const stalks = [
     { x: -5.05, z:  9.0, scale: 1.12, tier: 0, phase: 0.4, stems: 2, heroClose: true },
-    { x: -3.05, z:  7.8, scale: 1.18, tier: 0, phase: 1.6, stems: 3, heroClose: true },
+    { x: -3.65, z:  7.4, scale: 1.16, tier: 0, phase: 1.6, stems: 3, heroClose: true },
     { x: -4.75, z:  3.6, scale: 1.08, tier: 0, phase: 2.8, stems: 2, heroClose: true },
-    { x: -2.55, z:  1.7, scale: 1.14, tier: 0, phase: 4.1, stems: 2, heroClose: true },
+    { x: -1.75, z:  2.1, scale: 1.14, tier: 0, phase: 4.1, stems: 2, heroClose: true },
 
     { x:  4.55, z:  8.8, scale: 1.16, tier: 0, phase: 1.1, stems: 2, heroClose: true },
     { x:  3.30, z:  5.2, scale: 1.15, tier: 0, phase: 2.3, stems: 3, heroClose: true },
     { x:  5.05, z:  1.4, scale: 1.06, tier: 0, phase: 3.5, stems: 2, heroClose: false },
-    { x:  2.75, z: -0.6, scale: 1.10, tier: 0, phase: 5.0, stems: 2, heroClose: false },
+    { x:  2.10, z: -1.2, scale: 1.10, tier: 0, phase: 5.0, stems: 2, heroClose: false },
 
-    { x: -3.2,  z: -4.6, scale: 1.06, tier: 0, phase: 2.2, stems: 2, heroClose: false },
+    { x: -1.95, z: -5.2, scale: 1.06, tier: 0, phase: 2.2, stems: 2, heroClose: false },
     { x:  3.5,  z: -6.0, scale: 1.06, tier: 0, phase: 3.1, stems: 2, heroClose: false },
     { x:  4.6,  z: -4.4, scale: 1.10, tier: 1, phase: 1.8, stems: 2, heroClose: false },
     { x: -3.6,  z: -10.8, scale: 1.00, tier: 0, phase: 5.2, stems: 2, heroClose: false },
@@ -995,8 +995,8 @@ export function createGiantKelpForest() {
       const waterDepth = Math.max(4.0, SURFACE_Y - ry);
       const grown = (s === 0) || (rng() < 0.65);
       const length = grown
-        ? waterDepth * (0.68 + rng() * 0.16)
-        : waterDepth * (0.44 + rng() * 0.24);
+        ? waterDepth * (0.86 + rng() * 0.11)
+        : waterDepth * (0.58 + rng() * 0.24);
       meta.push({ scale: pl.scale, length, thick: 1.0, heroClose: !!pl.heroClose });
       specs.push({
         root: new THREE.Vector3(rx, ry, rz),
@@ -1014,7 +1014,7 @@ export function createGiantKelpForest() {
     const node = 4 + Math.floor(rng() * 5);
     const up = Math.min(0.85, (node / (NEAR_NODES - 1)) * (from.length / Math.max(4.0, SURFACE_Y - from.root.y)));
     const root = from.root.clone().setY(from.root.y + up * (SURFACE_Y - from.root.y) * 0.85);
-    const maxBranch = Math.max(0.0, (SURFACE_Y - 1.8) - root.y);
+    const maxBranch = Math.max(0.0, (SURFACE_Y - 0.70) - root.y);
     const length = Math.min(maxBranch, 1.6 + rng() * 2.0);
     if (length < 1.2) continue;
     nearMeta.push({ scale: nearMeta[i].scale * 0.82, length, thick: 0.65, heroClose: false });

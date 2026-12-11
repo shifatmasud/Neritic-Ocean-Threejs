@@ -19,10 +19,10 @@ import { GPGPUWater } from './gpgpuWater.js';
 import { NANO_TIR_HEIGHT_NORMAL_URI } from './nanoPbrMaps.js';
 
 const CAMERA_PRESETS = {
-  corridor: { label: 'Kelp Corridor',  pos: [0.0, 2.55, 13.6],   target: [0.0, 4.35, -18.0] },
+  corridor: { label: 'Kelp Corridor',  pos: [-0.45, 2.55, 13.6], target: [0.35, 4.35, -18.0] },
   canopy:   { label: 'Sunlit Canopy',  pos: [-0.8, 3.80, 9.2],   target: [0.6, 10.6, -12.0] },
-  surface:  { label: 'Above Ocean',    pos: [0.0, 15.6, 18.0],   target: [0.0, 15.2, -34.0] },
-  split:    { label: 'Waterline Split',pos: [-0.25, 12.24, 5.05], target: [-0.25, 12.15, -22.0] },
+  surface:  { label: 'Above Ocean',    pos: [0.0, 15.6, 18.0],   target: [0.0, 14.3, -34.0] },
+  split:    { label: 'Waterline Split',pos: [-0.85, 12.22, 8.40], target: [-0.15, 11.85, -22.0] },
   backlit:  { label: 'Backlit Waves',  pos: [-1.2, 13.85, 14.0], target: [1.8, 12.35, -18.0] },
   aerial:   { label: 'Ocean Horizon',  pos: [-10.0, 20.5, 24.0], target: [0.0, 15.0, -30.0] },
   reef:     { label: 'Reef Floor',     pos: [-1.4, 1.35, 11.4],  target: [1.8, 1.05, 2.0] },
@@ -98,7 +98,7 @@ function initKelpForestScene() {
   });
   applySeabedAnisotropy(renderer.capabilities.getMaxAnisotropy());
 
-  const getBaseDpr = () => Math.min(window.devicePixelRatio || 1, isMobileDev ? 0.83 : 1.2);
+  const getBaseDpr = () => Math.min(window.devicePixelRatio || 1, isMobileDev ? 1.18 : 1.2);
   let curDpr = getBaseDpr();
   renderer.setPixelRatio(curDpr);
   renderer.setSize(width, height);
@@ -125,7 +125,7 @@ function initKelpForestScene() {
   controls.minPolarAngle = Math.PI * 0.06;
   controls.update();
 
-  const fftOcean = new NoaaFFTOcean(isMobileDev ? 32 : 64, 92.0);
+  const fftOcean = new NoaaFFTOcean(64, 92.0); // Unified Desktop/Mobile wave parity (30Hz cadence on mobile)
   fftOcean.update(0.0);
 
   const reflW = isMobileDev ? 160 : 320;
@@ -308,10 +308,9 @@ function initKelpForestScene() {
           float s2 = sgNoise2(surfXZ * 2.35 - vec2(uTime * 0.07, uTime * 0.08));
           float s3 = sgNoise2(surfXZ * 5.20 + vec2(-uTime * 0.05, uTime * 0.07));
           float lensWave = s1 * 0.48 + s2 * 0.34 + s3 * 0.18 + w.x * 0.30;
-          float isSplitLoop = step(abs(uCamPos.y - uSurfaceY), 2.4);
-          float waveLens = smoothstep(mix(0.56, 0.44, isSplitLoop), mix(0.88, 0.86, isSplitLoop), lensWave);
+          float waveLens = smoothstep(0.52, 0.88, lensWave);
           float fineStreak = pow(max(smoothstep(0.64, 0.89, s2 * 0.56 + s3 * 0.44 + w.x * 0.20), 1e-4), 3.0);
-          float shaftDensity = pow(max(waveLens, 1e-4), mix(2.4, 1.85, isSplitLoop)) * mix(0.76, 0.92, isSplitLoop) + fineStreak * mix(1.08, 0.68, isSplitLoop);
+          float shaftDensity = pow(max(waveLens, 1e-4), 2.2) * 0.82 + fineStreak * 0.94;
 
           vec3 giUvw = clamp((p - vec3(-24.0, 0.0, -44.0)) / vec3(48.0, 12.2, 58.0), vec3(0.01), vec3(0.99));
           float canopyTrans = textureLod(tGiBot, giUvw, 0.0).a;
@@ -326,11 +325,9 @@ function initKelpForestScene() {
         }
 
         // Tight high-contrast converging sun shafts from top-center Snell's window (zero uniform edge stripes!)
-        float isSplitRay = step(abs(uCamPos.y - uSurfaceY), 2.4);
-        float centerCone = mix(0.008, 2.15, pow(max(dot(rd, sunUp), 0.0), 6.6));
-        float splitCone  = mix(0.010, 1.95, pow(max(dot(rd, sunUp), 0.0), 3.2));
-        float modeScale  = mix(0.345 * centerCone, 0.225 * splitCone, isSplitRay);
-        vec3 rayTint = mix(vec3(0.84, 0.99, 1.00), vec3(0.42, 0.96, 0.94), isSplitRay);
+        float centerCone = mix(0.012, 2.05, pow(max(dot(rd, sunUp), 0.0), 4.8));
+        float modeScale  = 0.30 * centerCone;
+        vec3 rayTint     = vec3(0.76, 0.98, 0.98);
         vec3 rayCol = accum * phase * rayTint * modeScale * uRayStrength * uSunIntensity;
         rayCol = rayCol / (vec3(1.0) + rayCol * 0.55);
         fragColor = vec4(rayCol, 1.0);
@@ -512,17 +509,14 @@ function initKelpForestScene() {
         vec4 nearClip = uInvViewProj * vec4(vUv * 2.0 - 1.0, -0.6665, 1.0);
         vec3 nearPos = nearClip.xyz / max(nearClip.w, 1e-5);
 
-        float waterDelta;
-        if (nearPos.y > uSurfaceY + 2.4) {
-          waterDelta = 3.0;
-        } else if (nearPos.y < uSurfaceY - 2.4) {
-          waterDelta = -3.0;
-        } else {
-          // Per-pixel exact S-curve waterline parity with surfMesh discard (trough y=60% at x=20%, crest peak y=44% at x=80%, dip at x=95-100%) -> ZERO straight triangle cut!
-          float sxCut = vUv.x * 2.0 - 1.0;
-          float splitCutY = 0.494 + 0.090 * sin((sxCut - 0.04) * 2.50) + 0.0055 * sin(vUv.x * 15.0 + uTime * 1.1) + 0.0028 * cos(vUv.x * 31.0 - uTime * 1.4) + 0.0018 * sin(vUv.x * 46.0 + uTime * 1.6);
-          waterDelta = (vUv.y - splitCutY) * 0.125;
-        }
+        // TRUE UNIFIED PHYSICAL WATERLINE: evaluate actual NOAA FFT + Gerstner wave height at dome-port near plane!
+        vec3 wNear = sampleNoaaFftOcean(nearPos.xz, 1.0);
+        GerstnerResult gwNear = evalGerstnerGravityWaves(nearPos.xz, uTime, 0.96, 0.25);
+        float domeSloshP = 0.015 * sin(nearPos.x * 7.2 + nearPos.z * 4.5 + uTime * 1.15)
+                         + 0.008 * cos(nearPos.x * 15.8 - nearPos.z * 8.4 - uTime * 1.65)
+                         + 0.004 * sin(nearPos.x * 29.0 + uTime * 2.1);
+        float localWaveY = uSurfaceY + wNear.x * 1.15 + gwNear.disp.y + domeSloshP;
+        float waterDelta = nearPos.y - localWaveY;
 
         float wd = waterDelta;
 
@@ -544,9 +538,7 @@ function initKelpForestScene() {
 
         // 3. Underwater Dome-Port Chromatic Aberration (subtle radial underwater + prismatic meniscus dispersion!)
         vec2 radUv = sampleUv - 0.5;
-        float splitCaGate = (abs(nearPos.y - uSurfaceY) <= 2.4) ? smoothstep(0.42, 0.16, vUv.y) : 1.0;
-        float menCaAmt = (abs(nearPos.y - uSurfaceY) <= 2.4) ? 0.0008 : 0.0055;
-        float caStrength = submergedPx * 0.0020 * dot(radUv, radUv) * 2.2 * splitCaGate + meniscusCore * menCaAmt;
+        float caStrength = submergedPx * 0.0016 * dot(radUv, radUv) * 2.0 + meniscusCore * 0.0032;
         vec3 col;
         if (caStrength > 0.00015) {
           vec2 caOff = radUv * caStrength;
@@ -559,9 +551,9 @@ function initKelpForestScene() {
 
         // 4. Underwater Depth of Field (tDepth-driven optical bokeh, strictly masked to submergedPx)
         float rawDepth = texture(tDepth, sampleUv).r;
-        // Seal any sub-centimeter near-plane sky crack on coarser mobile ocean mesh strictly at the waterline seam
-        if (rawDepth >= 0.9990 && wd > -0.005 && wd < 0.020 && vUv.y < 0.62) {
-          vec2 sealUv = clamp(vec2(sampleUv.x, sampleUv.y + 0.026), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5);
+        // Seal any sub-centimeter near-plane crack on coarse mobile ocean mesh right at the meniscus seam
+        if (rawDepth >= 0.9990 && wd > -0.004 && wd < 0.032 && vUv.y < 0.64) {
+          vec2 sealUv = clamp(vec2(sampleUv.x, sampleUv.y + 0.030), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5);
           if (texture(tDepth, sealUv).r < 0.9990) {
             col = texture(tDiffuse, sealUv).rgb;
           }
@@ -636,68 +628,24 @@ function initKelpForestScene() {
               wSum += wt;
             }
           }`}
-          // Sunlit central turquoise entry + deep dark-teal shadow vignette on lower-left Split corner!
-          float splitSunZone = smoothstep(0.22, 0.52, vUv.x) * (1.0 - smoothstep(0.70, 0.92, vUv.x));
-          float isSplitPost = step(abs(nearPos.y - uSurfaceY), 2.4) * smoothstep(0.002, -0.020, wd);
-          float underMeniscusGlow = exp(-max(0.0, -wd) * 9.5) * smoothstep(-0.001, -0.008, wd) * submergedPx * splitSunZone * (1.0 - isSplitPost);
-          col += vec3(0.003, 0.125, 0.145) * underMeniscusGlow * 0.08;
-          // Mask TIR ceiling in Split View so splitGrade does NOT crush silver-teal liquid glass AND godrays stay strictly below the TIR underside! (Loop 150 Box 2!)
-          float sxTirP = vUv.x * 2.0 - 1.0;
-          float menCutP = 0.494 + 0.090 * sin((sxTirP - 0.04) * 2.50) + 0.0055 * sin(vUv.x * 15.0 + uTime * 1.1) + 0.0028 * cos(vUv.x * 31.0 - uTime * 1.4) + 0.0018 * sin(vUv.x * 46.0 + uTime * 1.6);
-          float tirDepthP = mix(0.022, 0.064, smoothstep(0.46, 0.74, vUv.x)) - 0.020 * smoothstep(0.84, 1.00, vUv.x);
-          float inTirCeiling = smoothstep(menCutP - tirDepthP - 0.012, menCutP - tirDepthP + 0.014, vUv.y) * smoothstep(0.40, 0.52, vUv.x) * isSplitPost;
-          float belowTirMask = 1.0 - inTirCeiling;
-
-          // Luminous turquoise-emerald mid-water (#277D7D) with rich honey-amber kelp preservation & clear right quadrant!
-          float warmKelpMask = smoothstep(0.006, 0.095, col.r - col.b * 0.60);
-          vec3 splitGrade = mix(vec3(0.42, 0.75, 0.73), vec3(1.12, 0.88, 0.36), warmKelpMask);
-          col *= mix(vec3(1.0), splitGrade, submergedPx * isSplitPost * 0.80 * (0.14 + 0.86 * belowTirMask));
-          // Moody dark-teal shadow strictly on far-left while keeping right midground boulders & distant kelp luminous and clear!
-          float leftMidDark = smoothstep(0.38, 0.0, vUv.x) * smoothstep(0.68, 0.24, vUv.y) * smoothstep(0.08, 0.24, vUv.y);
-          float rightEdgeDark = smoothstep(0.90, 1.0, vUv.x) * 0.08 * belowTirMask;
-          col *= mix(1.0, 0.68, clamp(leftMidDark + rightEdgeDark, 0.0, 1.0) * submergedPx * isSplitPost * (1.0 - warmKelpMask * 0.82));
-          // Numerous crisp, narrow diagonal light shafts fanning cleanly downward-left from below the Snell window!
-          float fanOriginX = 0.84;
-          float fanOriginY = 1.18;
-          float fanAngle = atan(vUv.x - fanOriginX, fanOriginY - vUv.y);
-          float warpAngle = fanAngle + 0.016 * sin(fanAngle * 24.0 + 1.1) + 0.008 * cos(fanAngle * 52.0 - 0.6);
-          float sBeam1 = pow(0.5 + 0.5 * cos(warpAngle * 74.0 + 0.4), 2.2);
-          float sBeam2 = pow(0.5 + 0.5 * cos(warpAngle * 128.0 - 1.5), 2.4);
-          float sBeam3 = pow(0.5 + 0.5 * cos(warpAngle * 196.0 + 2.1), 2.6);
-          // Organic non-uniform wave-gap modulation + stronger exponential depth falloff (kills uniform laser godrays! NB3 Box 03!)
-          float gapMod = 0.42 + 0.58 * smoothstep(0.10, 0.90, 0.5 + 0.5 * sin(fanAngle * 17.0 + 0.9) * cos(fanAngle * 29.0 - 1.4));
-          float organicShafts = (0.14 + 0.44 * sBeam1 + 0.28 * sBeam2 + 0.18 * sBeam3) * gapMod;
-          float beamZone = smoothstep(0.10, 0.32, vUv.x) * (1.0 - smoothstep(0.84, 0.98, vUv.x)) * smoothstep(0.06, 0.48, vUv.y) * smoothstep(-0.0006, -0.006, wd) * belowTirMask;
-          float depthFadeR = exp(-max(0.0, -wd) * 2.4);
-          vec3 directSplitBeams = vec3(0.088, 0.175, 0.182) * organicShafts * beamZone * depthFadeR * isSplitPost;
-          float splitRayScale = mix(0.95, 0.48, smoothstep(-0.02, -0.28, wd)) * mix(1.0, 0.22 * belowTirMask, isSplitPost);
-          col += ((raySum / max(wSum, 1e-4)) * splitRayScale + directSplitBeams) * submergedPx * smoothstep(-0.001, -0.010, wd);
-
-          // Subtle sunlit underwater marine snow & floating plankton bokeh motes (kills sterile water column! NB3 Box 07!)
-          if (isSplitPost > 0.5) {
-            float snow = 0.0;
-            for (int ms = 0; ms < 2; ms++) {
-              float sc = (ms == 0) ? 72.0 : 128.0;
-              vec2 drift = vec2(uTime * (0.012 - float(ms) * 0.004), -uTime * (0.008 + float(ms) * 0.003));
-              vec2 gp = vUv * vec2(sc * 1.77, sc) + drift;
-              vec2 gid = floor(gp);
-              vec2 gf  = fract(gp);
-              float hA = fract(sin(dot(gid, vec2(127.1, 311.7)) + float(ms) * 17.3) * 43758.5453);
-              float hB = fract(sin(dot(gid, vec2(269.5, 183.3)) + float(ms) * 31.7) * 28461.9123);
-              if (hA > 0.84) {
-                vec2 ctr = vec2(0.22 + 0.56 * hB, 0.22 + 0.56 * fract(hA * 19.7));
-                float r = (ms == 0) ? (0.09 + 0.07 * hB) : (0.07 + 0.05 * hB);
-                float mote = smoothstep(r, r * 0.15, length(gf - ctr));
-                snow += mote * (0.45 + 0.55 * hB) * (ms == 0 ? 0.85 : 0.55);
-              }
-            }
-            float snowLit = (0.35 + 0.65 * beamZone * (0.4 + 0.6 * organicShafts)) * smoothstep(-0.003, -0.018, wd) * smoothstep(0.04, 0.24, vUv.y);
-            col += vec3(0.42, 0.72, 0.68) * snow * snowLit * 0.28;
-          }
+          // Unified physically continuous volumetric godrays (always sun-aligned, zero camY pop!)
+          col += (raySum / max(wSum, 1e-4)) * 0.86 * submergedPx * smoothstep(-0.001, -0.010, wd);
         }
 
+        // Soft-focus screen-space fwidth(wd) physical dome-port meniscus (smooth 4-7px optical glass roll, zero stair-step!)
+        float pxW = max(fwidth(wd), 0.00032);
+        if (abs(wd) < pxW * 14.0) {
+          float slopeMod = 0.70 + 0.30 * sin(vUv.x * 16.0 + uTime * 0.85) * cos(vUv.x * 7.5 - uTime * 0.4);
+          float menDark  = exp(-pow((wd + pxW * 2.10) / (pxW * 2.40), 2.0));
+          float menSpec  = exp(-pow((wd - pxW * 1.10) / (pxW * 1.35), 2.0)) * slopeMod;
+          float menGlass = exp(-pow(wd / (pxW * 4.20), 2.0));
+          // Translucent sea-glass internal-refraction lip + subtle backlit Fresnel rim
+          col = mix(col, col * vec3(0.16, 0.42, 0.50), menDark * 0.68);
+          col = mix(col, mix(col * 1.10, vec3(0.82, 0.93, 0.95), 0.38), menSpec * 0.28);
+          col = mix(col, col * vec3(0.90, 1.02, 1.04), menGlass * 0.14);
+        }
         // =========================================================================
-        // SPLIT-ONLY: DARKENED BACKSIDE OF WATER + SLEEK 2D LIQUID-GLASS TIR REFLECTION (LOOP 117)
+        // UNIFIED SINGLE-MESH WATER SURFACE (no 2D TIR overlay)
         // STRICT USER RULES: ZERO albedo texture! ZERO olive tint! Darkened water backside + blurry glowing reflection!
         // Fixes ALL 3 Loop 116 Blind Critic Red Boxes (8.2/10 -> targeting 9.0-9.5+/10):
         //  1) [0.72..1.00] Pulls down right-flank silver patch into darkened deep ocean teal-slate glass with only
@@ -746,9 +694,12 @@ function initKelpForestScene() {
   let activePreset = 'corridor';
   function getSplitTargetYs(px, pz, tSec) {
     const cur = KELP_UNIFORMS.uCurrentStr.value;
-    // Sample exact wave height right at the dome-port glass plane (z - 0.24) for a true 48/52 split!
+    const isPort = (window.innerWidth / Math.max(1, window.innerHeight)) < 0.75;
+    // Exact live physical wave height at the dome-port glass plane (z - 0.24) for balanced ~48/52 over-under split
     const liveY = SURFACE_Y + fftOcean.sampleTotalHeight(px, pz - 0.24, tSec, cur);
-    return { posY: liveY - 0.015, lookY: liveY - 4.05 };
+    return isPort
+      ? { posY: liveY + 0.002, lookY: liveY - 1.25 }
+      : { posY: liveY + 0.003, lookY: liveY - 0.95 };
   }
   function setCameraPreset(key, instant = false) {
     const p = CAMERA_PRESETS[key];
@@ -1083,10 +1034,15 @@ function initKelpForestScene() {
     _invViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
     if (waterAndRays.surfMesh && waterAndRays.surfMesh.material.uniforms.uInvViewProj) {
       waterAndRays.surfMesh.material.uniforms.uInvViewProj.value.copy(_invViewProj);
-      // Split-View only: disable surfMat depthWrite so feathered !gl_FrontFacing Snell edge NEVER writes a hard depth cutoff for godrays!
-      const notSplitCam = Math.abs(camera.position.y - SURFACE_Y) >= 2.4;
-    waterAndRays.surfMat.depthWrite = notSplitCam;
-    waterAndRays.surfMat.depthTest = notSplitCam;
+      if (waterAndRays.domeMat && waterAndRays.domeMat.uniforms.uInvViewProj) {
+        waterAndRays.domeMat.uniforms.uInvViewProj.value.copy(_invViewProj);
+      }
+      if (waterAndRays.directSkyMat && waterAndRays.directSkyMat.uniforms.uInvViewProj) {
+        waterAndRays.directSkyMat.uniforms.uInvViewProj.value.copy(_invViewProj);
+      }
+      // Unified single-mesh ocean surface: permanent hardware depthTest & depthWrite everywhere!
+      waterAndRays.surfMat.depthWrite = true;
+      waterAndRays.surfMat.depthTest = true;
     }
 
     let mainDraws = 0, mainTris = 0;

@@ -330,12 +330,12 @@ function createMeadowLakeUnderwaterGrassMaterial(opts = {}) {
           // Per-blade root green-turf check so ZERO blades ever spill onto yellow sand!
           vec2 bladeRootW = (modelMatrix * (instanceMatrix * vec4(aBladeRoot.x, 0.0, aBladeRoot.y, 1.0) + vec4(wrapDelta, 0.0))).xz;
           float bladeMask = boundsCulled ? 0.0 : evalSeagrassPatchMask(bladeRootW);
-          float patchTaper = smoothstep(0.56, 0.74, bladeMask);
+          float patchTaper = smoothstep(0.34, 0.58, bladeMask);
 
           float lodJitOut = (mfHash(wrappedXZ * 1.13 + vec2(7.3, -4.1)) - 0.5) * uLodOut.z;
           float lodOutScale = 1.0 - smoothstep(uLodOut.x, uLodOut.y, patchDistXZ + lodJitOut);
           float clipScale = lodOutScale;
-          if (boundsCulled || bladeMask < 0.56 || clipScale < 0.02) {
+          if (boundsCulled || bladeMask < 0.34 || clipScale < 0.02) {
             culled = true;
             transformed = vec3(0.0);
           } else {
@@ -352,7 +352,7 @@ function createMeadowLakeUnderwaterGrassMaterial(opts = {}) {
           // Per-blade root green-turf check so ZERO Ring B blades spill onto yellow sand!
           vec2 bladeRootW = (modelMatrix * instanceMatrix * vec4(aBladeRoot.x, 0.0, aBladeRoot.y, 1.0)).xz;
           float bladeMask = behindCamCulled ? 0.0 : evalSeagrassPatchMask(bladeRootW);
-          float patchTaper = smoothstep(0.56, 0.74, bladeMask);
+          float patchTaper = smoothstep(0.34, 0.58, bladeMask);
 
           float ringBInScale = 1.0;
           if (uRingAIn.x >= 0.0) {
@@ -367,7 +367,7 @@ function createMeadowLakeUnderwaterGrassMaterial(opts = {}) {
           float farDenseT = smoothstep(10.0, 34.0, camInstDistXZ);
           float clumpSpreadComp = mix(1.04, 1.48, farDenseT);
           float distHeightComp = mix(1.0, 1.12, farDenseT);
-          if (behindCamCulled || distThinned || bladeMask < 0.56 || ringBInScale < 0.02) {
+          if (behindCamCulled || distThinned || bladeMask < 0.34 || ringBInScale < 0.02) {
             culled = true;
             transformed = vec3(0.0);
           } else {
@@ -716,19 +716,19 @@ export function createUnderstorySeaweeds(stalks, heroBoulders) {
   //    Ring B: 380 wall-to-wall mid/far clumps × 5 blades × 4 segs (13,300 tris)
   //    Total:  28,770 tris, C² kink-free vertex-lit shader, strictly green-area-only!
   // -----------------------------------------------------------------------
-  const PATCH_SIZE_A = 10.6;
-  const TARGET_RING_A = 170;
+  const PATCH_SIZE_A = 11.4;
+  const TARGET_RING_A = 215;
 
-  const colEmeraldHollow = new THREE.Color('#5a8050');
-  const colMidSward      = new THREE.Color('#8eb062');
-  const colGoldenFescue  = new THREE.Color('#c2ca6c');
+  const colEmeraldHollow = new THREE.Color('#3b7c38');
+  const colMidSward      = new THREE.Color('#66ac44');
+  const colGoldenFescue  = new THREE.Color('#9cc454');
 
   const grassGeoA = buildLongCurvy3DGrassGeo({
-    segs: 7,
-    totalBlades: 7,
-    widthMul: 1.32,
-    spreadMin: 0.16,
-    spreadMax: 0.26,
+    segs: 5,
+    totalBlades: 9,
+    widthMul: 1.48,
+    spreadMin: 0.18,
+    spreadMax: 0.30,
     seed: 19307,
   });
   const grassMatA = createMeadowLakeUnderwaterGrassMaterial({
@@ -763,7 +763,7 @@ export function createUnderstorySeaweeds(stalks, heroBoulders) {
     let lz = -PATCH_SIZE_A * 0.5 + (gy + (rng() - 0.15) * 1.30) * cellZ;
     if (lx < -PATCH_SIZE_A * 0.5) lx += PATCH_SIZE_A; else if (lx > PATCH_SIZE_A * 0.5) lx -= PATCH_SIZE_A;
     if (lz < -PATCH_SIZE_A * 0.5) lz += PATCH_SIZE_A; else if (lz > PATCH_SIZE_A * 0.5) lz -= PATCH_SIZE_A;
-    const s = 0.96 + rng() * 0.38;
+    const s = 1.06 + rng() * 0.42;
     dummy.position.set(lx, 0.0, lz);
     dummy.rotation.set((rng() - 0.5) * 0.16, rng() * Math.PI * 2.0, (rng() - 0.5) * 0.16);
     dummy.scale.set(s * (0.78 + rng() * 0.52), s * (0.78 + rng() * 0.58), s * (0.78 + rng() * 0.52));
@@ -783,13 +783,13 @@ export function createUnderstorySeaweeds(stalks, heroBoulders) {
   grassInstA.updateMatrix();
   group.add(grassInstA);
 
-  // Ring B: 4-segment smooth-arc wall-to-wall mid/far seagrass carpet (strictly on green turf!)
+  // Ring B: 3-segment smooth-arc wall-to-wall mid/far lush seagrass carpet (strictly on green turf!)
   const grassGeoB = buildLongCurvy3DGrassGeo({
-    segs: 4,
-    totalBlades: 5,
-    widthMul: 1.50,
-    spreadMin: 0.22,
-    spreadMax: 0.36,
+    segs: 3,
+    totalBlades: 7,
+    widthMul: 1.66,
+    spreadMin: 0.24,
+    spreadMax: 0.40,
     seed: 27409,
   });
   const grassMatB = createMeadowLakeUnderwaterGrassMaterial({
@@ -804,23 +804,23 @@ export function createUnderstorySeaweeds(stalks, heroBoulders) {
 
   const grassSpotsB = [];
   let attempts = 0;
-  while (grassSpotsB.length < 380 && attempts < 12000) {
+  while (grassSpotsB.length < 435 && attempts < 14000) {
     attempts++;
-    const z = 11.4 - rng() * 38.0;
+    const z = 11.6 - rng() * 38.0;
     const cx = getCorridorCenterX(z);
-    const x = cx + (rng() - 0.5) * 18.0;
-    // Strict green-area-only spawn: clump center AND 0.35m neighborhood must be inside green turf!
+    const x = cx + (rng() - 0.5) * 19.5;
+    // Strict green-land spawn: clump center AND 0.32m neighborhood must be inside green land!
     const mask = getSeagrassPatchMask(x, z);
-    if (mask > 0.60) {
+    if (mask > 0.38) {
       const mMin = Math.min(
-        getSeagrassPatchMask(x + 0.35, z),
-        getSeagrassPatchMask(x - 0.35, z),
-        getSeagrassPatchMask(x, z + 0.35),
-        getSeagrassPatchMask(x, z - 0.35)
+        getSeagrassPatchMask(x + 0.32, z),
+        getSeagrassPatchMask(x - 0.32, z),
+        getSeagrassPatchMask(x, z + 0.32),
+        getSeagrassPatchMask(x, z - 0.32)
       );
-      if (mMin > 0.50 && rng() < mask * 1.15) {
-        const s = 0.72 + mask * 0.48 + rng() * 0.40;
-        grassSpotsB.push({ x, z, sx: s, sy: s * (0.82 + rng() * 0.48) });
+      if (mMin > 0.30 && rng() < mask * 1.25) {
+        const s = 0.84 + mask * 0.52 + rng() * 0.44;
+        grassSpotsB.push({ x, z, sx: s, sy: s * (0.88 + rng() * 0.50) });
       }
     }
   }

@@ -63,9 +63,10 @@ export function createMarineLife() {
       out float vLocalY;
 
       vec3 evalSchoolLoop(float s) {
-        float x = sin(s) * 3.10 + sin(s * 2.0 + 0.5) * 0.85;
-        float y = 3.25 + sin(s * 2.0 + 0.8) * 1.15 + cos(s * 3.0) * 0.30;
-        float z = -7.2 + cos(s) * 4.20 + sin(s * 2.0 - 0.6) * 0.95;
+        // Organic asymmetric undulating baitball ribbon (breaks rigid torus/doughnut look)
+        float x = sin(s * 0.85) * 2.05 + cos(s * 1.7 + 0.9) * 0.68 + 0.65;
+        float y = 3.65 + sin(s * 1.35 + 0.4) * 1.15 + cos(s * 2.4 - 0.5) * 0.38;
+        float z = -8.4 + cos(s * 0.85) * 4.40 + sin(s * 1.9 - 0.7) * 1.10;
         return vec3(x, y, z);
       }
 
