@@ -279,14 +279,11 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
       void main() {
         vec3 dir = normalize(vWorldDir);
         vec2 sUvDome = (vClipPos.xy / max(vClipPos.w, 1e-5)) * 0.5 + 0.5;
-        vec4 nearClipD = uInvViewProj * vec4(sUvDome * 2.0 - 1.0, -0.6665, 1.0);
+        vec4 nearClipD = uInvViewProj * vec4(sUvDome * 2.0 - 1.0, -0.999, 1.0);
         vec3 nearPosD = nearClipD.xyz / max(nearClipD.w, 1e-5);
         vec3 wNearD = sampleNoaaFftOcean(nearPosD.xz, 1.0);
-        GerstnerResult gwNearD = evalGerstnerGravityWaves(nearPosD.xz, uTime, 0.96, 0.25);
-        float domeSloshD = 0.015 * sin(nearPosD.x * 7.2 + nearPosD.z * 4.5 + uTime * 1.15)
-                         + 0.008 * cos(nearPosD.x * 15.8 - nearPosD.z * 8.4 - uTime * 1.65)
-                         + 0.004 * sin(nearPosD.x * 29.0 + uTime * 2.1);
-        float nearWdD = nearPosD.y - (uSurfaceY + wNearD.x * 1.15 + gwNearD.disp.y + domeSloshD);
+        GerstnerResult gwNearD = evalGerstnerGravityWaves(nearPosD.xz, uTime, 0.96, 0.20);
+        float nearWdD = nearPosD.y - (uSurfaceY + wNearD.x * 1.15 + gwNearD.disp.y);
         float airMask = smoothstep(-0.0012, 0.0012, nearWdD);
         vec3 waterCol = (airMask < 0.995) ? getWaterVolumeColor(dir) : vec3(0.0);
         vec3 procSky  = (airMask > 0.005) ? evalCoastalDaySky(vec3(dir.x, max(0.0, dir.y), dir.z), true) : vec3(0.0);
@@ -360,6 +357,14 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
     side: THREE.DoubleSide,
     transparent: true,
     depthWrite: true,
+    // Identical RGB alpha-blending, while writing 0.0 into postRT.a to tag exact surfMesh pixels for zero-ghost dome-port meniscus!
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.SrcAlphaFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendEquationAlpha: THREE.AddEquation,
+    blendSrcAlpha: THREE.ZeroFactor,
+    blendDstAlpha: THREE.ZeroFactor,
     uniforms: {
       ...KELP_UNIFORMS,
       uSurfaceY:       { value: SURFACE_Y },
@@ -873,6 +878,11 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
             wf = clamp(smoothstep(0.14, 0.36, foamFaceDrive) * wispyFoam * 1.60 * midOnlyMask, 0.0, 0.78);
             frothRelief = clamp(0.55 + 0.45 * laceFine, 0.0, 1.0);
           }
+          // Interactive touch/drag GPGPU wake froth right where the user ripples the water
+          if (simWakeFoam > 0.04) {
+            float wakeLace = texture(uFoamLaceTex, vWorldPos.xz * 0.52 + vec2(uTime * 0.05, -uTime * 0.04)).r;
+            wf = max(wf, clamp(simWakeFoam * (0.45 + 0.75 * wakeLace) * 0.72, 0.0, 0.72));
+          }
 
           // Glossy ribbon-like Fresnel in Air View + dark slate-teal front slopes vs crisp grazing crests in Split View
           float airFarCap = mix(0.66, 0.60, smoothstep(65.0, 210.0, dist));
@@ -893,7 +903,8 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
           vec3 baseWaterSplit = mix(splitDeepTealBody, tunedSkyRefl, reflMix);
           float baseLum = dot(baseWaterSplit, vec3(0.2126, 0.7152, 0.0722));
           vec3 steelTealSplit = mix(vec3(baseLum), baseWaterSplit, 0.82) * vec3(0.88, 1.00, 1.03);
-          vec3 surfCol = mix(baseWaterSplit, steelTealSplit, isSplitCam) + sunGleam * mix(1.52, 2.65, isSplitCam) * (1.0 - wf * 0.92);
+          float nearWaterlineTame = mix(1.0, smoothstep(1.2, 5.2, dist), 0.55);
+          vec3 surfCol = mix(baseWaterSplit, steelTealSplit, isSplitCam) + sunGleam * mix(1.52, 2.10, isSplitCam) * nearWaterlineTame * (1.0 - wf * 0.92);
 
           if (wf > 0.01) {
             // Tactile sunlit whitewater thickness: warm sunlit puffy tops + cool turquoise aerated shadows
@@ -904,10 +915,10 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
             surfCol = mix(surfCol, foamLit, wf);
           }
 
-          // Exact Rayleigh/Mie horizon aerial haze matching domeMat mist color (zero hard horizon step!)
-          float horizFog = pow(smoothstep(85.0, 295.0, dist), 1.32);
-          vec3 horizSky = vec3(0.76, 0.85, 0.90) * uSunIntensity;
-          surfCol = mix(surfCol, horizSky, clamp(horizFog * 0.94, 0.0, 0.94));
+          // Exact 1:1 Rayleigh/Mie horizon aerial haze matching evalSkyGradient (zero dark horizon outline!)
+          float horizFog = pow(smoothstep(78.0, 275.0, dist), 1.25);
+          vec3 horizSky = evalSkyGradient(normalize(vec3(rayDir.x, 0.015, rayDir.z)), false);
+          surfCol = mix(surfCol, horizSky, clamp(horizFog * 0.98, 0.0, 0.98));
 
           // UNIFIED SINGLE-MESH WATERLINE (Upper Meniscus Bevel): organic wave-slope thickness & broken specular glints (Loop 155 Box 4!)
           if (isSplitCam > 0.5) {
