@@ -50,12 +50,12 @@ function createWeatheredRockGeometry(wSegs = 16, hSegs = 12, seed = 11) {
   return geo;
 }
 
-export function createSeabedAndRocks(stalks = []) {
+export function createSeabedAndRocks(stalks = [], isLite = false) {
   const group = new THREE.Group();
   const rng = createRng(20261208);
 
   // 1. GRANULAR SUNLIT SANDY SEABED WITH SOFT ORGANIC DAPPLED CAUSTICS
-  const bedGeo = new THREE.PlaneGeometry(180, 200, 64, 72);
+  const bedGeo = new THREE.PlaneGeometry(180, 200, isLite ? 28 : 64, isLite ? 32 : 72);
   bedGeo.rotateX(-Math.PI * 0.5);
   bedGeo.translate(0, 0, -34);
 
@@ -67,14 +67,20 @@ export function createSeabedAndRocks(stalks = []) {
   }
   bedGeo.computeVertexNormals();
 
+  const dummyScanTex = isLite ? (() => {
+    const d = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1, THREE.RGBAFormat);
+    d.needsUpdate = true;
+    return d;
+  })() : null;
+
   const seabedMat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     uniforms: {
       ...KELP_UNIFORMS,
       tSandColor: { value: SEABED_SCANS.sandColor },
-      tSandNor:   { value: SEABED_SCANS.sandNor },
-      tSandRough: { value: SEABED_SCANS.sandRough },
-      uCausticTex: { value: loadNanoCausticTex() },
+      tSandNor:   { value: isLite ? dummyScanTex : SEABED_SCANS.sandNor },
+      tSandRough: { value: isLite ? dummyScanTex : SEABED_SCANS.sandRough },
+      uCausticTex: { value: KELP_UNIFORMS.tWorldCaustic.value },
     },
     vertexShader: /* glsl */ `
       out vec3 vWorldPos;
@@ -108,12 +114,15 @@ export function createSeabedAndRocks(stalks = []) {
         vec2 fineUv = vWorldPos.xz * 1.15;
         vec2 midUv  = vWorldPos.xz * 0.24;
         vec3 sandFine = texture(tSandColor, fineUv).rgb;
+        ${isLite ? `
+        vec3 sandMid   = sandFine;
+        vec3 sandUltra = sandFine;
+        float gritSpeck = 0.5;
+        float siltNoise = 0.5 + 0.35 * sin(vWorldPos.x * 0.42 + vWorldPos.z * 0.38);` : `
         vec3 sandMid  = texture(tSandColor, midUv + vec2(0.37, 0.61)).rgb;
-
-        // Dual-scale real AmbientCG Ground054 fine granular sand + shell-hash grit
         vec3 sandUltra = texture(tSandColor, vWorldPos.xz * 2.85).rgb;
         float gritSpeck = sgNoise2(vWorldPos.xz * 14.5);
-        float siltNoise = sgNoise2(vWorldPos.xz * 0.42 + vec2(4.2, -1.9));
+        float siltNoise = sgNoise2(vWorldPos.xz * 0.42 + vec2(4.2, -1.9));`}
         vec3 warmSand   = vec3(0.98, 0.94, 0.80);
         vec3 troughSilt = vec3(0.42, 0.44, 0.41);
         vec3 shadedBank = vec3(0.26, 0.33, 0.33);
@@ -138,20 +147,25 @@ export function createSeabedAndRocks(stalks = []) {
         vec3 sandAlbedo = mix(rippledSand, shadedBank, bankMask * 0.42) * (0.48 + 0.78 * grainMix) * vec3(1.16, 1.12, 1.04);
 
         // Lush green vegetated seabed turf across all seagrass land areas
+        ${isLite ? `
+        float grassPatch = smoothstep(1.8, 5.2, distFromPath);
+        float mottle = 0.78 + 0.36 * dot(sandFine, vec3(0.333));
+        vec3 greenTurf = mix(vec3(0.068, 0.168, 0.052), vec3(0.155, 0.285, 0.080), 0.5 + 0.5 * sin(vWorldPos.x * 0.25 + vWorldPos.z * 0.22)) * mottle;
+        float greenLandMask = smoothstep(0.22, 0.62, grassPatch);` : `
         float grassPatch = evalSeagrassPatchMask(vWorldPos.xz);
         float mottle = 0.72 + 0.54 * dot(sandUltra, vec3(0.333));
         vec3 greenTurf = evalSharedSeagrassTurfAlbedo(vWorldPos.xz) * mottle;
-        float greenLandMask = smoothstep(0.22, 0.60, grassPatch);
+        float greenLandMask = smoothstep(0.22, 0.60, grassPatch);`}
         vec3 albedo = mix(sandAlbedo, greenTurf, greenLandMask * 0.94);
 
-        vec3 nMap = texture(tSandNor, fineUv).xyz * 2.0 - 1.0;
+        ${isLite ? "vec3 nMap = vec3(0.0, 0.0, 1.0);" : "vec3 nMap = texture(tSandNor, fineUv).xyz * 2.0 - 1.0;"}
         vec3 N = normalize(vNormal + vec3(nMap.x * 0.95, 0.0, nMap.y * 0.95 + rippleSlope));
 
         vec3 sunDir = getUnderSunDir();
         vec3 sunCol = evalBeerSun(vWorldPos.y);
         // Camera white-balance compensation on sunlit central sand corridor (eliminates Beer-Lambert green wash!)
         vec3 sandSun = mix(sunCol, vec3(0.60, 0.60, 0.60) * length(sunCol), 0.95 * (1.0 - bankMask * 0.30));
-        BakedGISample gi = sampleBakedGI(vWorldPos, N);
+        ${isLite ? `BakedGISample gi; gi.sunTrans = canopyShadow; gi.ao = mix(0.92, 0.72, bankMask); gi.indirect = vec3(0.08, 0.22, 0.25); gi.floorBounce = vec3(0.06, 0.14, 0.12);` : `BakedGISample gi = sampleBakedGI(vWorldPos, N);`}
         float giSun = mix(0.42, 1.10, gi.sunTrans);
         float NdotL = max(dot(N, sunDir), 0.0);
         vec3 sunLight = sandSun * (0.06 + 0.86 * NdotL) * mix(canopyShadow, gi.sunTrans, 0.45) * dapple * uSunIntensity;
@@ -163,7 +177,7 @@ export function createSeabedAndRocks(stalks = []) {
         // NANO_CAUSTIC_URI already contains 5x5 Voronoi cells per tile -> 0.085 scale gives large sweeping ~2m optical cells!
         // Sharpened optical Voronoi ridge map (full [0..1] dynamic range) -> razor-thin golden-white filaments!
         // Soft-edged optical caustics with subtle physical RGB prism fringes (zero sharp Voronoi cut-outs!)
-        vec2 bedWarp = vec2(sgNoise2(projXZ * 0.24 + vec2(1.3, -2.1)), sgNoise2(projXZ * 0.27 + vec2(-3.1, 2.7))) - 0.5;
+        ${isLite ? "vec2 bedWarp = vec2(0.0);" : "vec2 bedWarp = vec2(sgNoise2(projXZ * 0.24 + vec2(1.3, -2.1)), sgNoise2(projXZ * 0.27 + vec2(-3.1, 2.7))) - 0.5;"}
         vec2 cUv1 = (projXZ + bedWarp * 0.85) * 0.125 + vec2(uTime * 0.011, uTime * 0.008);
         vec2 cUv2 = (projXZ - bedWarp * 0.65) * 0.195 + vec2(-uTime * 0.009 + 0.37, uTime * 0.012 - 0.21);
         // Delicate, luminous soft-shouldered optical Voronoi caustic filaments with subtle cyan/amber-magenta RGB prism fringes!
@@ -172,6 +186,10 @@ export function createSeabedAndRocks(stalks = []) {
         float cLod = clamp(log2(max(bedCamDist * 0.16, 1.0)) + 0.48, 0.48, 2.75);
         float cSoftLod = min(cLod + 0.95, 3.7);
 
+        ${isLite ? `
+        float cRawL = textureLod(uCausticTex, cUv1, cLod).r;
+        float cPowL = pow(smoothstep(0.26, 0.84, cRawL), 1.62);
+        vec3 softCaust = vec3(cPowL * 1.12, cPowL * 1.24, cPowL * 1.08);` : `
         vec3 raw1 = vec3(
           mix(textureLod(uCausticTex, cUv1 + disp1, cLod).r, textureLod(uCausticTex, cUv1 + disp1 * 1.32, cSoftLod).r, 0.26),
           mix(textureLod(uCausticTex, cUv1,         cLod).r, textureLod(uCausticTex, cUv1,                cSoftLod).r, 0.26),
@@ -185,20 +203,20 @@ export function createSeabedAndRocks(stalks = []) {
         vec3 c1 = pow(smoothstep(vec3(0.28), vec3(0.86), raw1), vec3(1.68));
         vec3 c2 = pow(smoothstep(vec3(0.30), vec3(0.86), raw2), vec3(1.72));
         vec3 softCaustRGB = (c1 * 0.86 + c2 * 0.62) * (0.78 + 0.56 * dot(c2, vec3(0.333)));
-        // Subtle, crisp optical RGB prism dispersion along sunlit caustic filament shoulders
         float softLum = dot(softCaustRGB, vec3(0.333));
-        vec3 softCaust = mix(vec3(softLum), softCaustRGB, 0.95);
+        vec3 softCaust = mix(vec3(softLum), softCaustRGB, 0.95);`}
         float caustFade = exp(-max(0.0, -vWorldPos.z - 0.8) * 0.044);
         vec3 caustTint = vec3(1.36, 1.48, 1.28);
-        vec3 causticLight = sandSun * caustTint * softCaust * (0.28 + 1.62 * (1.0 - bankMask * 0.65)) * mix(canopyShadow * gi.ao, gi.sunTrans, 0.52) * giSun * caustFade * 1.56 * uSunIntensity;
+        vec3 causticLight = sandSun * caustTint * softCaust * (0.20 + 1.82 * (1.0 - bankMask * 0.72)) * mix(canopyShadow * gi.ao, gi.sunTrans, 0.52) * giSun * caustFade * 1.72 * uSunIntensity;
 
-        vec3 warmIndirect = mix(bakedIndirect, vec3(dot(bakedIndirect, vec3(0.32, 0.56, 0.12))) * vec3(1.06, 1.02, 0.94), (1.0 - bankMask) * 0.65);
-        vec3 lit = albedo * (sunLight * mix(1.0, gi.ao, 0.96) + warmIndirect * 0.88 + causticLight * mix(1.0, gi.ao, 0.90));
+        vec3 warmIndirect = mix(bakedIndirect * 0.74, vec3(dot(bakedIndirect, vec3(0.32, 0.56, 0.12))) * vec3(1.12, 1.04, 0.90), (1.0 - bankMask) * 0.72);
+        float flankShadow = mix(1.0, 0.68, bankMask);
+        vec3 lit = albedo * (sunLight * mix(1.0, gi.ao, 0.98) * flankShadow + warmIndirect * 0.78 + causticLight * mix(1.0, gi.ao, 0.92));
         vec3 foggedBed = applyUnderwaterFog(lit, vWorldPos, cameraPosition);
         float bedHorizDist = length(vWorldPos.xz - cameraPosition.xz);
         float bedRadialFade = smoothstep(28.0, 62.0, bedHorizDist);
         foggedBed = mix(foggedBed, getWaterVolumeColor(normalize(vWorldPos - cameraPosition)), bedRadialFade);
-        fragColor = vec4(foggedBed, 1.0);
+        fragColor = vec4(finishOut(foggedBed), 1.0);
       }
     `,
   });
@@ -215,8 +233,8 @@ export function createSeabedAndRocks(stalks = []) {
     uniforms: {
       ...KELP_UNIFORMS,
       tRockColor:  { value: SEABED_SCANS.rockColor },
-      tRockNor:    { value: SEABED_SCANS.rockNor },
-      tRockRough:  { value: SEABED_SCANS.rockRough },
+      tRockNor:    { value: isLite ? dummyScanTex : SEABED_SCANS.rockNor },
+      tRockRough:  { value: isLite ? dummyScanTex : SEABED_SCANS.rockRough },
       uCausticTex: { value: seabedMat.uniforms.uCausticTex.value },
     },
     vertexShader: /* glsl */ `
@@ -258,22 +276,26 @@ export function createSeabedAndRocks(stalks = []) {
         vec2 uv = (nAbs.y > 0.6) ? vWorldPos.xz * 1.45 : (nAbs.x > nAbs.z ? vWorldPos.zy * 1.45 : vWorldPos.xy * 1.45);
 
         vec3 scanCol = texture(tRockColor, uv).rgb;
+        ${isLite ? `
+        vec3 N = normalize(vNormal);
+        float rough = 0.72;
+        float crustN = 0.5 + 0.4 * sin(vWorldPos.x * 2.2 + vWorldPos.z * 1.9);
+        float coralline = 0.0;` : `
         vec3 nMap = texture(tRockNor, uv).xyz * 2.0 - 1.0;
         float rough = texture(tRockRough, uv).r;
-
         float rockBumpGain = 1.25;
         vec3 N = normalize(vNormal + vec3(nMap.x * rockBumpGain, nMap.y * 0.42, nMap.y * rockBumpGain));
+        float crustN = sgNoise2(vWorldPos.xz * 2.2 + vec2(1.7, -3.1));
+        float coralline = smoothstep(0.58, 0.82, sgNoise2(vWorldPos.xz * 4.8 + vWorldPos.y * 3.2)) * smoothstep(0.05, 0.65, N.y);`}
         vec3 V = normalize(cameraPosition - vWorldPos);
         vec3 sunDir = getUnderSunDir();
         vec3 sunCol = evalBeerSun(vWorldPos.y);
 
         float lum = dot(scanCol, vec3(0.333));
-        float crustN = sgNoise2(vWorldPos.xz * 2.2 + vec2(1.7, -3.1));
         vec3 rockBase = mix(vec3(0.052, 0.048, 0.042), vec3(0.21, 0.195, 0.165), smoothstep(0.15, 0.84, lum)) * vInstTint;
         float topMask = smoothstep(0.18, 0.82, N.y);
         vec3 mossDust = mix(vec3(0.14, 0.20, 0.08), vec3(0.30, 0.28, 0.17), smoothstep(0.45, 0.85, lum));
         vec3 albedo = mix(rockBase, mossDust, topMask * smoothstep(0.32, 0.72, crustN) * 0.50);
-        float coralline = smoothstep(0.58, 0.82, sgNoise2(vWorldPos.xz * 4.8 + vWorldPos.y * 3.2)) * smoothstep(0.05, 0.65, N.y);
         albedo = mix(albedo, vec3(0.26, 0.11, 0.16), coralline * 0.48);
 
         // Sand-burial collar & deep grounded crevice AO right where boulders meet seabed
@@ -286,17 +308,17 @@ export function createSeabedAndRocks(stalks = []) {
         vec3 H = normalize(sunDir + V);
         float spec = pow(max(dot(N, H), 0.0), mix(16.0, 42.0, 1.0 - rough)) * 0.08 * topMask;
 
-        BakedGISample gi = sampleBakedGI(vWorldPos, N);
+        ${isLite ? `BakedGISample gi; gi.sunTrans = 0.82; gi.ao = baseAO; gi.indirect = vec3(0.08, 0.22, 0.25); gi.floorBounce = vec3(0.06, 0.14, 0.12);` : `BakedGISample gi = sampleBakedGI(vWorldPos, N);`}
         float giSun = mix(0.46, 1.15, gi.sunTrans);
         vec3 sunLight = sunCol * (0.28 + 1.15 * NdotL) * giSun * uSunIntensity;
         float underMask = smoothstep(0.30, -0.55, N.y);
         vec3 bakedIndirect = gi.indirect * 0.86 + gi.floorBounce * underMask * 0.54;
 
         float creviceOcc = pow(clamp(gi.ao, 0.0, 1.0), 0.95) * smoothstep(0.04, 0.36, baseAO) * (0.35 + 0.65 * smoothstep(0.08, 0.46, lum));
-        float rockCaustGate = pow(max(dot(N, sunDir), 0.0), 0.88) * smoothstep(0.14, 0.68, N.y) * creviceOcc;
-        vec3 caustRGB = sampleChromaticCaustics(vWorldPos, uTime) * rockCaustGate * giSun;
-        vec3 lit = albedo * (sunLight * mix(1.0, gi.ao, 0.72) + bakedIndirect * 1.12 + sunCol * caustRGB * 2.45 * uSunIntensity) + sunCol * vec3(0.92, 1.00, 0.96) * spec * 0.55 * giSun * uSunIntensity;
-        fragColor = vec4(applyUnderwaterFog(lit, vWorldPos, cameraPosition), 1.0);
+        float rockCaustGate = pow(max(dot(N, sunDir), 0.0), 0.92) * smoothstep(0.08, 0.52, N.y) * creviceOcc * smoothstep(0.18, 0.86, gi.sunTrans);
+        vec3 caustRGB = sampleWorldCaustics(vWorldPos, uTime) * rockCaustGate * giSun;
+        vec3 lit = albedo * (sunLight * mix(1.0, gi.ao, 0.72) + bakedIndirect * 1.12 + sunCol * vec3(1.32, 1.44, 1.24) * caustRGB * 3.80 * uSunIntensity) + sunCol * vec3(0.92, 1.00, 0.96) * spec * 0.55 * giSun * uSunIntensity;
+        fragColor = vec4(finishOut(applyUnderwaterFog(lit, vWorldPos, cameraPosition)), 1.0);
       }
     `,
   });
@@ -421,7 +443,7 @@ export function createSeabedAndRocks(stalks = []) {
   aoInst.instanceMatrix.needsUpdate = true;
   aoInst.matrixAutoUpdate = false;
   aoInst.updateMatrix();
-  group.add(aoInst);
+  if (!isLite) group.add(aoInst);
 
   // 4. DENSE MULTI-SCALE DARK PEBBLES & GRAVEL LITTERING THE CENTRAL CORRIDOR (340 stones!)
   const pebbleCount = 340;
@@ -461,7 +483,7 @@ export function createSeabedAndRocks(stalks = []) {
   if (pebbleInst.instanceColor) pebbleInst.instanceColor.needsUpdate = true;
   pebbleInst.matrixAutoUpdate = false;
   pebbleInst.updateMatrix();
-  group.add(pebbleInst);
+  if (!isLite) group.add(pebbleInst);
 
   return { group, heroBoulders, allBoulders: boulderData };
 }
