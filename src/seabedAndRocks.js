@@ -166,27 +166,27 @@ export function createSeabedAndRocks(stalks = []) {
         vec2 bedWarp = vec2(sgNoise2(projXZ * 0.24 + vec2(1.3, -2.1)), sgNoise2(projXZ * 0.27 + vec2(-3.1, 2.7))) - 0.5;
         vec2 cUv1 = (projXZ + bedWarp * 0.85) * 0.125 + vec2(uTime * 0.011, uTime * 0.008);
         vec2 cUv2 = (projXZ - bedWarp * 0.65) * 0.195 + vec2(-uTime * 0.009 + 0.37, uTime * 0.012 - 0.21);
-        vec2 disp1 = vec2(0.0044, -0.0030);
-        vec2 disp2 = vec2(-0.0032, 0.0024);
-        float cLod = clamp(log2(max(bedCamDist * 0.22, 1.0)) + 1.45, 1.45, 3.8);
-        float cSoftLod = min(cLod + 1.10, 4.4);
+        vec2 disp1 = vec2(0.0064, -0.0044);
+        vec2 disp2 = vec2(-0.0046, 0.0034);
+        float cLod = clamp(log2(max(bedCamDist * 0.22, 1.0)) + 1.65, 1.65, 3.9);
+        float cSoftLod = min(cLod + 1.15, 4.5);
 
         vec3 raw1 = vec3(
-          mix(textureLod(uCausticTex, cUv1 + disp1, cLod).r, textureLod(uCausticTex, cUv1 + disp1 * 1.25, cSoftLod).r, 0.45),
-          mix(textureLod(uCausticTex, cUv1,         cLod).r, textureLod(uCausticTex, cUv1,                cSoftLod).r, 0.45),
-          mix(textureLod(uCausticTex, cUv1 - disp1, cLod).r, textureLod(uCausticTex, cUv1 - disp1 * 1.25, cSoftLod).r, 0.45)
+          mix(textureLod(uCausticTex, cUv1 + disp1, cLod).r, textureLod(uCausticTex, cUv1 + disp1 * 1.30, cSoftLod).r, 0.50),
+          mix(textureLod(uCausticTex, cUv1,         cLod).r, textureLod(uCausticTex, cUv1,                cSoftLod).r, 0.50),
+          mix(textureLod(uCausticTex, cUv1 - disp1, cLod).r, textureLod(uCausticTex, cUv1 - disp1 * 1.30, cSoftLod).r, 0.50)
         );
         vec3 raw2 = vec3(
-          textureLod(uCausticTex, cUv2 + disp2, cLod + 0.45).r,
-          textureLod(uCausticTex, cUv2,         cLod + 0.45).r,
-          textureLod(uCausticTex, cUv2 - disp2, cLod + 0.45).r
+          textureLod(uCausticTex, cUv2 + disp2, cLod + 0.55).r,
+          textureLod(uCausticTex, cUv2,         cLod + 0.55).r,
+          textureLod(uCausticTex, cUv2 - disp2, cLod + 0.55).r
         );
-        vec3 c1 = pow(smoothstep(vec3(0.14), vec3(0.95), raw1), vec3(1.12));
-        vec3 c2 = pow(smoothstep(vec3(0.18), vec3(0.95), raw2), vec3(1.16));
-        vec3 softCaustRGB = (c1 * 0.66 + c2 * 0.50) * (0.84 + 0.32 * dot(c2, vec3(0.333)));
-        // Keep RGB fringes delicate and optical (never garish neon rainbows)
+        vec3 c1 = pow(smoothstep(vec3(0.12), vec3(0.96), raw1), vec3(1.08));
+        vec3 c2 = pow(smoothstep(vec3(0.16), vec3(0.96), raw2), vec3(1.12));
+        vec3 softCaustRGB = (c1 * 0.66 + c2 * 0.50) * (0.86 + 0.30 * dot(c2, vec3(0.333)));
+        // Delicate, realistic optical RGB prism fringes on bright caustic edges
         float softLum = dot(softCaustRGB, vec3(0.333));
-        vec3 softCaust = mix(vec3(softLum), softCaustRGB, 0.72);
+        vec3 softCaust = mix(vec3(softLum), softCaustRGB, 0.86);
         float caustFade = exp(-max(0.0, -vWorldPos.z - 0.8) * 0.052);
         vec3 caustTint = vec3(1.24, 1.32, 1.16);
         vec3 causticLight = sandSun * caustTint * softCaust * (0.18 + 1.38 * (1.0 - bankMask * 0.72)) * mix(canopyShadow * gi.ao, gi.sunTrans, 0.45) * giSun * caustFade * 1.14 * uSunIntensity;

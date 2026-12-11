@@ -311,9 +311,9 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
     float m1 = sgNoise2(xz * 0.18 + vec2(1.4, 5.2));
     float m2 = sgNoise2(xz * 0.48 + vec2(-3.1, 2.7));
     float mField = m1 * 0.62 + m2 * 0.38;
-    vec3 deepMoss  = vec3(0.052, 0.148, 0.046);
-    vec3 midOlive  = vec3(0.105, 0.242, 0.070);
-    vec3 sunOlive  = vec3(0.188, 0.330, 0.102);
+    vec3 deepMoss  = vec3(0.056, 0.144, 0.044);
+    vec3 midOlive  = vec3(0.118, 0.246, 0.068);
+    vec3 sunOlive  = vec3(0.210, 0.338, 0.098);
     vec3 col = mix(deepMoss, midOlive, smoothstep(0.18, 0.56, mField));
     col = mix(col, sunOlive, smoothstep(0.54, 0.86, mField) * 0.72);
     return col;
@@ -365,13 +365,13 @@ export const UNDERWATER_GLSL_COMMON = /* glsl */ `
     vec3 sunUp = getUnderSunDir();
     float depth = max(0.0, 12.2 - worldPos.y);
     vec2 projXZ = worldPos.xz + sunUp.xz * (depth / max(0.45, 1.85 * sunUp.y));
-    vec2 disp = vec2(0.022, -0.015) * smoothstep(0.5, 8.0, depth);
+    vec2 disp = vec2(0.032, -0.022) * smoothstep(0.5, 8.0, depth);
     float cR = sampleCausticField(projXZ + disp, depth, t);
     float cG = sampleCausticField(projXZ,        depth, t);
     float cB = sampleCausticField(projXZ - disp, depth, t);
-    vec3 cRGB = vec3(cR * 1.04, cG * 1.00, cB * 0.96);
+    vec3 cRGB = vec3(cR * 1.06, cG * 1.00, cB * 0.96);
     float cLum = dot(cRGB, vec3(0.333));
-    return mix(vec3(cLum), cRGB, 0.72);
+    return mix(vec3(cLum), cRGB, 0.84);
   }
 
   // Unified continuous single-pass air+water Beer-Lambert attenuation (crystalline foreground, seamless horizon dissolve!)

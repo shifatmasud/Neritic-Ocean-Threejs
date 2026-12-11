@@ -719,9 +719,9 @@ export function createUnderstorySeaweeds(stalks, heroBoulders) {
   const PATCH_SIZE_A = 11.4;
   const TARGET_RING_A = 215;
 
-  const colEmeraldHollow = new THREE.Color('#3b7c38');
-  const colMidSward      = new THREE.Color('#66ac44');
-  const colGoldenFescue  = new THREE.Color('#9cc454');
+  const colEmeraldHollow = new THREE.Color('#3d7f36');
+  const colMidSward      = new THREE.Color('#70b246');
+  const colGoldenFescue  = new THREE.Color('#accb58');
 
   const grassGeoA = buildLongCurvy3DGrassGeo({
     segs: 5,
@@ -763,7 +763,7 @@ export function createUnderstorySeaweeds(stalks, heroBoulders) {
     let lz = -PATCH_SIZE_A * 0.5 + (gy + (rng() - 0.15) * 1.30) * cellZ;
     if (lx < -PATCH_SIZE_A * 0.5) lx += PATCH_SIZE_A; else if (lx > PATCH_SIZE_A * 0.5) lx -= PATCH_SIZE_A;
     if (lz < -PATCH_SIZE_A * 0.5) lz += PATCH_SIZE_A; else if (lz > PATCH_SIZE_A * 0.5) lz -= PATCH_SIZE_A;
-    const s = 1.06 + rng() * 0.42;
+    const s = 1.14 + rng() * 0.48;
     dummy.position.set(lx, 0.0, lz);
     dummy.rotation.set((rng() - 0.5) * 0.16, rng() * Math.PI * 2.0, (rng() - 0.5) * 0.16);
     dummy.scale.set(s * (0.78 + rng() * 0.52), s * (0.78 + rng() * 0.58), s * (0.78 + rng() * 0.52));
@@ -819,8 +819,8 @@ export function createUnderstorySeaweeds(stalks, heroBoulders) {
         getSeagrassPatchMask(x, z - 0.32)
       );
       if (mMin > 0.30 && rng() < mask * 1.25) {
-        const s = 0.84 + mask * 0.52 + rng() * 0.44;
-        grassSpotsB.push({ x, z, sx: s, sy: s * (0.88 + rng() * 0.50) });
+        const s = 0.88 + mask * 0.54 + rng() * 0.46;
+        grassSpotsB.push({ x, z, sx: s, sy: s * (0.94 + rng() * 0.54) });
       }
     }
   }
