@@ -106,12 +106,13 @@ function buildLongCurvy3DGrassGeo(opts = {}) {
       : (tier < 0.66 ? (0.54 + rng() * 0.18) : (0.68 + rng() * 0.22));
 
     const w0 = (0.0104 + rng() * 0.0030) * widthMul;
+    // Supple buoyant marine Zostera eelgrass ribbons: strong natural arch & graceful streaming drape!
     const baseLean = isDroop
-      ? (0.12 + rng() * 0.08)
-      : (isOuter ? (0.08 + rng() * 0.07) : (0.04 + rng() * 0.06));
+      ? (0.38 + rng() * 0.18)
+      : (isOuter ? (0.28 + rng() * 0.14) : (0.20 + rng() * 0.12));
     const bendTotal = isDroop
-      ? (0.58 + rng() * 0.22)
-      : (isOuter ? (0.44 + rng() * 0.18) : (0.30 + rng() * 0.15));
+      ? (1.28 + rng() * 0.38)
+      : (isOuter ? (1.02 + rng() * 0.30) : (0.76 + rng() * 0.24));
 
     const isStraw = (b === 4);
     const shadeVar = 0.94 + rng() * 0.12;
@@ -410,14 +411,15 @@ function createMeadowLakeUnderwaterGrassMaterial(opts = {}) {
           vec2 swayXZ = vec2(0.0);
           ${cameraSmartLod3D ? `
           {
-            float flowAngW = mfNoise(instOrigin.xz * 0.16) * 6.2831853
-                           + (mfNoise(instOrigin.xz * 0.40 + vec2(4.1, -2.7)) - 0.5) * 0.85;
-            vec2 flowDirW = vec2(cos(flowAngW), sin(flowAngW));
+            // Unified directional ocean current (all eelgrass streams cohesively together at 35-55 deg with gentle eddy variation!)
+            float eddyAng = (mfNoise(instOrigin.xz * 0.20 + vec2(4.1, -2.7)) - 0.5) * 0.52;
+            float baseCurrAng = 0.42 + eddyAng;
+            vec2 flowDirW = vec2(cos(baseCurrAng), sin(baseCurrAng));
             vec3 localFlow = transpose(mat3(instanceMatrix)) * vec3(flowDirW.x, 0.0, flowDirW.y);
             localFlow.y = 0.0;
             float lfLen = length(localFlow);
             vec2 localFlowDir = lfLen > 0.001 ? (localFlow.xz / lfLen) : flowDirW;
-            float flowSweep = mix(0.055, 0.105, mfHash(instOrigin.xz * 1.9 + vec2(2.3, -5.7)));
+            float flowSweep = mix(0.46, 0.72, mfHash(instOrigin.xz * 1.9 + vec2(2.3, -5.7)));
             swayXZ += localFlowDir * (flowSweep * bend);
           }` : ''}
 
@@ -432,8 +434,8 @@ function createMeadowLakeUnderwaterGrassMaterial(opts = {}) {
                           + sin(uTime * 2.05 + wWarp.y * 1.25 + clumpPhase * 0.72) * 0.42;
           float crossWave = cos(uTime * 1.12 + wWarp.y - wWarp.x * 0.5 + clumpPhase * 0.52);
 
-          swayXZ.x += (0.24 + surgeWave * 0.16) * amp;
-          swayXZ.y += (0.10 + crossWave * 0.10) * amp;
+          swayXZ.x += (0.42 + surgeWave * 0.22) * amp;
+          swayXZ.y += (0.16 + crossWave * 0.13) * amp;
 
           // Arc-length preserving quadratic drop
           transformed.xz += swayXZ;
@@ -484,6 +486,8 @@ function createMeadowLakeUnderwaterGrassMaterial(opts = {}) {
 
         float rootBlend = smoothstep(0.12, mix(0.42, 0.84, farNormBlendV), vFolH);
         vec3 diffCol = mix(exactFloorGreen, blendedBlade, rootBlend * mix(1.0, 0.16, farNormBlendV));
+        // Subtle marine underwater cyan-olive color absorption with distance
+        diffCol *= mix(vec3(1.0), vec3(0.80, 1.02, 0.96), smoothstep(3.5, 13.5, camInstDistXZ) * 0.52);
 
         // Exact seabed canopy shadow & dapple match at root so seam completely disappears!
         float cx = sin(vFolWorldPos.z * 0.055 + 0.35) * 0.75 + cos(vFolWorldPos.z * 0.028) * 0.25;
@@ -499,7 +503,7 @@ function createMeadowLakeUnderwaterGrassMaterial(opts = {}) {
         // Organic moving sunlight caustics on blades & roots
         float caust = sampleOrganicCaustics(vFolWorldPos, uTime);
         float caustFade = exp(-max(0.0, -vFolWorldPos.z - 2.0) * 0.032);
-        vec3 causticLight = vec3(0.86, 0.96, 0.82) * caust * (0.24 + 0.85 * (1.0 - bankMask)) * caustFade * 0.56;
+        vec3 causticLight = vec3(0.90, 0.98, 0.86) * caust * (0.36 + 0.82 * (1.0 - bankMask)) * caustFade * 0.86;
 
         // Warm honey-olive backlit SSS + wet cuticle specular sheen on upper 3D blade arcs
         float wrapL = max(dot(fN, uSunDir) * 0.65 + 0.35, 0.0);
@@ -703,7 +707,7 @@ function createTexturedSeaweedMaterial(texture, sssColor, swayAmp, freq, specStr
   });
 }
 
-export function createUnderstorySeaweeds(stalks, heroBoulders) {
+export function createUnderstorySeaweeds(stalks, heroBoulders, isMobile = false) {
   const group = new THREE.Group();
   const rng = createRng(559922);
   const botTex = getBotanicalTextures();
@@ -717,16 +721,17 @@ export function createUnderstorySeaweeds(stalks, heroBoulders) {
   //    Total:  28,770 tris, C² kink-free vertex-lit shader, strictly green-area-only!
   // -----------------------------------------------------------------------
   const PATCH_SIZE_A = 11.4;
-  const TARGET_RING_A = 215;
+  const TARGET_RING_A = isMobile ? 175 : 215;
 
-  const colEmeraldHollow = new THREE.Color('#3d7f36');
-  const colMidSward      = new THREE.Color('#70b246');
-  const colGoldenFescue  = new THREE.Color('#accb58');
+  // Authentic marine eelgrass (Zostera) emerald-olive chlorophyll palette (never bright terrestrial lawn yellow!)
+  const colEmeraldHollow = new THREE.Color('#276840');
+  const colMidSward      = new THREE.Color('#448c52');
+  const colGoldenFescue  = new THREE.Color('#74a45a');
 
   const grassGeoA = buildLongCurvy3DGrassGeo({
     segs: 5,
     totalBlades: 9,
-    widthMul: 1.48,
+    widthMul: 1.62,
     spreadMin: 0.18,
     spreadMax: 0.30,
     seed: 19307,
@@ -787,7 +792,7 @@ export function createUnderstorySeaweeds(stalks, heroBoulders) {
   const grassGeoB = buildLongCurvy3DGrassGeo({
     segs: 3,
     totalBlades: 7,
-    widthMul: 1.66,
+    widthMul: 1.78,
     spreadMin: 0.24,
     spreadMax: 0.40,
     seed: 27409,
@@ -804,7 +809,8 @@ export function createUnderstorySeaweeds(stalks, heroBoulders) {
 
   const grassSpotsB = [];
   let attempts = 0;
-  while (grassSpotsB.length < 435 && attempts < 14000) {
+  const TARGET_RING_B = isMobile ? 320 : 435;
+  while (grassSpotsB.length < TARGET_RING_B && attempts < 14000) {
     attempts++;
     const z = 11.6 - rng() * 38.0;
     const cx = getCorridorCenterX(z);
