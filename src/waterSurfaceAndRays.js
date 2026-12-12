@@ -220,7 +220,7 @@ function createCapillaryNormalTex(isMobileDev = false) {
 export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, isMobileDev = false, waterSimTex = null, simBounds = new THREE.Vector4(0, -4, 1/56, 1/56), refractTex = null, refractDepthTex = null) {
   const group = new THREE.Group();
   const dummyTexW = isMobileDev ? (() => { const t = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1, THREE.RGBAFormat); t.needsUpdate = true; return t; })() : null;
-  const foamLaceTex = isMobileDev ? dummyTexW : loadNanoPbrTex(NANO_FOAM_LACE_URI, isMobileDev);
+  const foamLaceTex = loadNanoPbrTex(NANO_FOAM_LACE_URI, isMobileDev);
   const capNormalTex = loadNanoPbrTex(NANO_OCEAN_NORMAL_URI, isMobileDev);
   const splitSkyTex = isMobileDev ? dummyTexW : (() => {
     const t = new THREE.TextureLoader().load(NANO_SPLIT_SKY_URI);
@@ -232,7 +232,7 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
     return t;
   })();
   const microChopTex = isMobileDev ? dummyTexW : loadNanoPbrTex(NANO_MICRO_CHOP_NORMAL_URI, isMobileDev);
-  const airSkyTex = isMobileDev ? dummyTexW : (() => {
+  const airSkyTex = (() => {
     const t = new THREE.TextureLoader().load(NANO_AIR_SKY_URI);
     t.wrapS = THREE.ClampToEdgeWrapping;
     t.wrapT = THREE.ClampToEdgeWrapping;
@@ -270,9 +270,9 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
         wp.z += cameraPosition.z;
         vWorldDir = normalize(wp.xyz - cameraPosition);
         vWorldY = wp.y;
-        vDomeUnderCol = (cameraPosition.y < uSurfaceY - 1.5) ? finishOut(getWaterVolumeColor(vWorldDir)) : vec3(0.0);
+        vDomeUnderCol = (cameraPosition.y < uSurfaceY - 2.6) ? finishOut(getWaterVolumeColor(vWorldDir)) : vec3(0.0);
         gl_Position = projectionMatrix * viewMatrix * wp;
-        if (cameraPosition.y < uSurfaceY - 1.5) gl_Position = gl_Position.xyww;
+        if (cameraPosition.y < uSurfaceY - 2.6) gl_Position = gl_Position.xyww;
         vClipPos = gl_Position;
       }
     `,
@@ -290,13 +290,13 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
       in vec3 vDomeUnderCol;
       out vec4 fragColor;
       void main() {
-        if (cameraPosition.y < uSurfaceY - 1.5) {
+        if (cameraPosition.y < uSurfaceY - 2.6) {
           fragColor = vec4(vDomeUnderCol, 1.0);
           return;
         }
         vec3 dir = normalize(vWorldDir);
         vec2 sUvDome = (vClipPos.xy / max(vClipPos.w, 1e-5)) * 0.5 + 0.5;
-        vec4 nearClipD = uInvViewProj * vec4(sUvDome * 2.0 - 1.0, -0.999, 1.0);
+        vec4 nearClipD = uInvViewProj * vec4(sUvDome * 2.0 - 1.0, -0.6665, 1.0);
         vec3 nearPosD = nearClipD.xyz / max(nearClipD.w, 1e-5);
         vec3 wNearD = sampleNoaaFftOcean(nearPosD.xz, 1.0);
         GerstnerResult gwNearD = evalGerstnerGravityWaves(nearPosD.xz, uTime, 0.96, 0.20);
@@ -427,7 +427,7 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
 
       void main() {
         // Keep the ultra-dense inner mesh core centered on the camera (zero split-view near-plane clip!)
-        vec2 camSnap = floor(cameraPosition.xz * 4.0) * 0.25;
+        vec2 camSnap = cameraPosition.xz;
         vec3 p = vec3(position.x + camSnap.x, position.y, position.z + camSnap.y);
         float distCam = length(p.xz - cameraPosition.xz);
         float hFade = (1.0 - smoothstep(62.0, 225.0, distCam)) * clamp(uCurrentStr, 0.3, 1.8);
@@ -573,20 +573,20 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
         float farGrazeW = smoothstep(7.0, 32.0, dist);
         float grazeLod = clamp(-log2(max(viewSlope, 0.06)) * 0.55, 0.0, 2.2) * farGrazeW;
         float lod1 = clamp(log2(max(dist * 0.055, 1.0)) + mix(-0.22, 0.35, farGrazeW) + grazeLod * 0.65, 0.0, 4.2);
-        float lod2 = clamp(log2(max(dist * 0.145, 1.0)) + mix(0.05, 0.55, farGrazeW) + grazeLod * 0.85, 0.05, 4.6);
-        float lod3 = clamp(log2(max(dist * 0.260, 1.0)) + mix(0.15, 0.78, farGrazeW) + grazeLod * 1.05, 0.15, 4.8);
+        float lod2 = clamp(log2(max(dist * 0.145, 1.0)) + mix(-0.10, 0.45, farGrazeW) + grazeLod * 0.82, 0.0, 4.5);
+        float lod3 = clamp(log2(max(dist * 0.250, 1.0)) + mix(-0.05, 0.68, farGrazeW) + grazeLod * 0.98, 0.0, 4.7);
 
         vec2 n1 = rotA * (textureLod(uCapNormalTex, uv1, lod1).xy * 2.0 - 1.0);
         vec2 n2 = rotB * (textureLod(uCapNormalTex, uv2, lod2).xy * 2.0 - 1.0);
-        vec2 n3Air = rotC * (textureLod(uMicroChopTex, uv3 * 0.74, max(0.0, lod3 - 0.15)).xy * 2.0 - 1.0) * 0.96;
+        vec2 n3Air = rotC * (textureLod(uMicroChopTex, uv3 * 0.78, max(0.0, lod3 - 0.22)).xy * 2.0 - 1.0) * 1.05;
         vec2 n3 = mix(n3Air, n3Air * 0.12, isSplit);
 
-        float fineW2 = 1.0 - smoothstep(14.0, 56.0, dist);
-        float fineW3 = 1.0 - smoothstep(6.0, 34.0, dist);
-        float nearAirBoost = mix(1.0 + 0.24 * (1.0 - smoothstep(4.0, 38.0, dist)), 1.0, isSplit);
-        float gust   = 0.86 + 0.28 * sgNoise2(xz * 0.14 + vec2(t * 0.020, -t * 0.030));
+        float fineW2 = 1.0 - smoothstep(18.0, 68.0, dist);
+        float fineW3 = 1.0 - smoothstep(8.0, 46.0, dist);
+        float nearAirBoost = mix(1.0 + 0.30 * (1.0 - smoothstep(4.0, 42.0, dist)), 1.0, isSplit);
+        float gust   = 0.86 + 0.30 * sgNoise2(xz * 0.14 + vec2(t * 0.020, -t * 0.030));
 
-        return (n1 * mix(0.76, 0.82, isSplit) + n2 * mix(0.54, 0.56, isSplit) * fineW2 + n3 * 0.26 * fineW3) * nearAirBoost * gust * globalFade;
+        return (n1 * mix(0.80, 0.84, isSplit) + n2 * mix(0.64, 0.58, isSplit) * fineW2 + n3 * 0.42 * fineW3) * nearAirBoost * gust * globalFade;
       }
 
       float evalUnderwaterFresnel(float cosThetaI, float n1) {
@@ -611,7 +611,7 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
         float simWakeFoam = 0.0;
         bool renderAbove = gl_FrontFacing;
         float splitNearDelta = 0.0;
-        if (cameraPosition.y < uSurfaceY - 1.5) {
+        if (cameraPosition.y < uSurfaceY - 2.2) {
           if (gl_FrontFacing) discard;
           renderAbove = false;
         } else {
@@ -620,18 +620,22 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
             * smoothstep(0.01, 0.08, vSimUv.y) * smoothstep(0.99, 0.92, vSimUv.y);
           vec4 simSample = (simEdgeFade > 0.005) ? texture(uWaterSim, clamp(vSimUv, vec2(0.01), vec2(0.99))) : vec4(0.0);
           simN = simSample.ba * simEdgeFade;
-          simWakeFoam = clamp(abs(simSample.r) * 1.9 + length(simN) * 1.35, 0.0, 1.0) * simEdgeFade;
+          simWakeFoam = smoothstep(0.20, 0.52, length(simN) + max(0.0, simSample.r) * 0.55) * simEdgeFade;
           if (cameraPosition.y <= uSurfaceY + 1.5) {
             vec2 sUvOpt = (vClipPos.xy / max(vClipPos.w, 1e-5)) * 0.5 + 0.5;
             vec4 nearClipS = uInvViewProj * vec4(sUvOpt * 2.0 - 1.0, -0.6665, 1.0);
             vec3 nearPosS = nearClipS.xyz / max(nearClipS.w, 1e-5);
             vec3 wNearS = sampleNoaaFftOcean(nearPosS.xz, 1.0);
             GerstnerResult gwNearS = evalGerstnerGravityWaves(nearPosS.xz, uTime, 0.96, 0.25);
-            float domeSloshS = 0.015 * sin(nearPosS.x * 7.2 + nearPosS.z * 4.5 + uTime * 1.15)
+            float wlFadeS = 1.0 - smoothstep(0.35, 1.05, abs(cameraPosition.y - uSurfaceY));
+            float domeSloshS = (0.015 * sin(nearPosS.x * 7.2 + nearPosS.z * 4.5 + uTime * 1.15)
                              + 0.008 * cos(nearPosS.x * 15.8 - nearPosS.z * 8.4 - uTime * 1.65)
-                             + 0.004 * sin(nearPosS.x * 29.0 + uTime * 2.1);
+                             + 0.004 * sin(nearPosS.x * 29.0 + uTime * 2.1)
+                             + 0.022 * smoothstep(-0.02, 0.22, nearPosS.x - cameraPosition.x)) * wlFadeS;
             float nearWd = nearPosS.y - (uSurfaceY + wNearS.x * 1.15 + gwNearS.disp.y + domeSloshS);
-            if (nearWd > 0.0012 && !gl_FrontFacing) discard;
+            if (nearWd > 0.0012 && !gl_FrontFacing) {
+              if (dist < 14.0) { renderAbove = true; } else { discard; }
+            }
             if (nearWd < -0.0012 && gl_FrontFacing) discard;
             splitNearDelta = nearWd;
           } else if (!gl_FrontFacing) {
@@ -663,7 +667,7 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
 
           // Macro gravity + Gerstner swell normal + silky fine-rippled mipmapped capillary micro-facets
           float isSplitCam = 0.0; // Unified ocean surface shading
-          vec3 macroN = normalize(mix(geoN, contN, clamp(fragFftW * 1.15, 0.0, 1.0)) + vec3(simN.x * 1.35, 0.0, simN.y * 1.35));
+          vec3 macroN = normalize(mix(geoN, contN, clamp(fragFftW * 1.15, 0.0, 1.0)) + vec3(simN.x * 1.15, 0.0, simN.y * 1.15));
           vec2 capG   = evalCapillaryWaveGrad(vWorldPos.xz, uTime, dist, max(abs(rayDir.y), 0.06));
           // Organic glassy wavelets in Split View (breaks up uniform horizontal striping without looking choppy!)
           float capGain = mix(0.92, 0.18, smoothstep(16.0, 110.0, dist));
@@ -691,7 +695,7 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
           vec3 reflDirSky = vec3(reflDirRaw.x, max(reflDirRaw.y, 0.055), reflDirRaw.z);
           vec3 skySample = evalSkyReflection(reflDirSky) * mix(0.72, 1.00, smoothstep(0.05, 0.34, reflDirSky.y));
           float selfReflMask = mix(0.16, 1.0, smoothstep(-0.20, 0.16, reflDirRaw.y));
-          vec3 troughSelfRefl = mix(vec3(0.006, 0.058, 0.078), vec3(0.004, 0.040, 0.058), smoothstep(0.0, 0.45, 1.0 - max(V.y, 0.0))) * uSunIntensity;
+          vec3 troughSelfRefl = mix(vec3(0.003, 0.036, 0.056), vec3(0.002, 0.024, 0.042), smoothstep(0.0, 0.45, 1.0 - max(V.y, 0.0))) * uSunIntensity;
           vec3 skyRefl = mix(troughSelfRefl, skySample * 0.92, selfReflMask);
 
           // Subtle drifting cloud shadows
@@ -712,15 +716,15 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
           vec3 beerVol = exp(-uSigma * (optDepth + shelfDrop * 9.5) * 1.02);
           float slopeShade = mix(0.64, 0.54, smoothstep(8.0, 48.0, dist)) + 0.40 * max(dot(macroN, uSunDir), 0.0);
 
-          vec3 deepSapphire  = vec3(0.005, 0.042, 0.062);
-          vec3 midTurquoise  = vec3(0.009, 0.108, 0.102);
-          vec3 crystalAqua   = vec3(0.015, 0.148, 0.124);
-          float farDeep = smoothstep(22.0, 155.0, dist);
-          vec3 nearTroughTeal = mix(vec3(0.009, 0.082, 0.084), deepSapphire, smoothstep(16.0, 115.0, dist));
+          vec3 deepSapphire  = vec3(0.003, 0.030, 0.054);
+          vec3 midTurquoise  = vec3(0.007, 0.082, 0.092);
+          vec3 crystalAqua   = vec3(0.014, 0.132, 0.120);
+          float farDeep = smoothstep(18.0, 145.0, dist);
+          vec3 nearTroughTeal = mix(vec3(0.004, 0.046, 0.066), deepSapphire, smoothstep(14.0, 105.0, dist));
           float nearTame = smoothstep(4.0, 16.0, dist);
-          float crestGate = smoothstep(0.08, 0.44, waveElev);
-          vec3 waterBody = mix(nearTroughTeal, midTurquoise, clamp(pow(max(beerVol.g, 1e-4), 1.45) * mix(0.32, 0.56, nearTame) * (0.38 + 0.62 * crestGate) * (1.0 - farDeep * 0.80), 0.0, 1.0));
-          waterBody = mix(waterBody, crystalAqua, clamp(pow(max(beerVol.r, 1e-4), 2.10), 0.0, 1.0) * mix(0.10, 0.22, nearTame) * crestGate * (1.0 - farDeep * 0.86));
+          float crestGate = smoothstep(0.06, 0.42, waveElev);
+          vec3 waterBody = mix(nearTroughTeal, midTurquoise, clamp(pow(max(beerVol.g, 1e-4), 1.55) * mix(0.28, 0.52, nearTame) * (0.28 + 0.72 * crestGate) * (1.0 - farDeep * 0.82), 0.0, 1.0));
+          waterBody = mix(waterBody, crystalAqua, clamp(pow(max(beerVol.r, 1e-4), 2.15), 0.0, 1.0) * mix(0.10, 0.24, nearTame) * crestGate * (1.0 - farDeep * 0.86));
           // In Split View, deep weighty slate-teal wave troughs (#1D4552-#2E5D6B) contrasting sharply with silver-white Fresnel sky reflections
           // Rich dark slate-teal swell front troughs (#12303B) contrasting with silky sky-reflective backs!
           float splitTroughSlope = smoothstep(-0.08, 0.26, N.z);
@@ -729,12 +733,12 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
           waterBody = mix(waterBody, splitBody * splitFaceShade, isSplitCam * 0.96);
           float capShade = clamp(0.84 + 0.28 * dot(N, uSunDir), 0.74, 1.18);
           // Translucent glassy emerald-teal troughs (no heavy dark-navy crush in bottom-right!)
-          waterBody *= mix(0.92, 1.16, smoothstep(-0.36, 0.46, waveElev)) * slopeShade * capShade * sunVis * uSunIntensity;
+          waterBody *= mix(0.68, 1.24, smoothstep(-0.34, 0.44, waveElev)) * slopeShade * capShade * sunVis * uSunIntensity;
 
           // Sunlit carbonate reef sand bounce glowing through shallow near-camera water
           float shallowMask = (1.0 - smoothstep(10.0, 44.0, dist)) * (1.0 - smoothstep(4.0, 20.0, corridorDist));
           if (shallowMask > 0.02) {
-            float bedCaustic = sampleOrganicCaustics(vec3(bedXZ.x, bedY, bedXZ.y), uTime) * 0.42;
+            float bedCaustic = dot(sampleWorldCaustics(vec3(bedXZ.x, bedY, bedXZ.y), uTime), vec3(0.333)) * 0.35;
             vec3 sandBounce = vec3(0.09, 0.44, 0.48) * (1.0 + bedCaustic) * beerVol * shallowMask * sunVis * uSunIntensity;
             float kelpShadowCue = smoothstep(0.32, 0.72, sgNoise2(bedXZ * 0.55 + vec2(1.4, -2.1))) * (1.0 - smoothstep(4.0, 15.0, dist)) * (1.0 - isSplitCam);
             waterBody = mix(waterBody + sandBounce * 0.10, vec3(0.014, 0.048, 0.022), kelpShadowCue * 0.58);
@@ -750,12 +754,12 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
           float backScatter = pow(max(cosBack, 1e-4), 2.2) * 1.05 + pow(max(cosBack, 1e-4), 5.0) * 1.25;
           float faceTrans = pow(max(clamp(dot(macroN, uSunDir) * 0.5 + 0.5, 0.0, 1.0), 1e-4), 1.45) * (0.35 + 0.65 * (1.0 - macroNdotV));
           float atlasK1 = max(0.0, waveElev + 0.08) * pow(max(dot(uSunDir, -V), 1e-4), 3.0) * pow(max(0.5 - 0.5 * dot(uSunDir, macroN), 1e-4), 2.0) / (1.0 + lightMask);
-          vec3 sssAqua = vec3(0.006, 0.21, 0.17);
-          vec3 sssApex = vec3(0.020, 0.32, 0.23);
-          float sssDistFade = 1.0 - smoothstep(18.0, 92.0, dist);
-          float tightCrest = pow(max(waveCrest, 1e-4), 2.25);
-          float sssAmt = (tightCrest * (0.24 * faceTrans + 0.76 * backScatter) + faceSlope * tightCrest * 0.52 + upperLip * faceSteep * backScatter * 0.48 + atlasK1 * 0.76) * sssDistFade * sunVis * uSunIntensity;
-          vec3 waveSSS = mix(sssAqua, sssApex, clamp(pow(max(waveCrest, 1e-4), 2.00) + upperLip * 0.30, 0.0, 1.0)) * sssAmt * 0.28;
+          vec3 sssAqua = vec3(0.006, 0.26, 0.28);
+          vec3 sssApex = vec3(0.028, 0.50, 0.48);
+          float sssDistFade = 1.0 - smoothstep(22.0, 105.0, dist);
+          float tightCrest = pow(max(waveCrest, 1e-4), 2.35);
+          float sssAmt = (tightCrest * (0.26 * faceTrans + 0.84 * backScatter) + faceSlope * tightCrest * 0.65 + upperLip * faceSteep * backScatter * 0.58 + atlasK1 * 0.70) * sssDistFade * sunVis * uSunIntensity;
+          vec3 waveSSS = mix(sssAqua, sssApex, clamp(pow(max(waveCrest, 1e-4), 1.95) + upperLip * 0.38, 0.0, 1.0)) * sssAmt * mix(0.46, 0.32, isSplitCam);
 
           // REAL-LIFE OPTICAL WATER SPECULAR: crisp mirror sun-disc glints + razor-tight liquid GGX (ZERO plastic Phong blobs!)
           vec3 H = normalize(uSunDir + V);
@@ -781,7 +785,9 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
           float tightSparkle = pow(max(NdotH, 1e-4), 1150.0) * (0.48 + 1.40 * F) * smithG * (0.15 + 1.85 * airGlitterCorridor) * (1.0 - smoothstep(95.0, 210.0, dist)) * (1.0 - isSplitCam * 0.85);
           float airCenterPath = mix(0.24, 2.25, exp(-pow((sUvEarly.x - 0.52) / 0.12, 2.0)));
           float splitFarKill = 1.0 - smoothstep(14.0, 32.0, dist) * isSplitCam;
-          float horizGlitter = pow(max(NdotH, 1e-4), 820.0) * smoothstep(20.0, 82.0, dist) * (1.0 - smoothstep(95.0, 175.0, dist)) * (0.36 + 1.15 * F) * smithG * mix(airCenterPath, 0.15, isSplitCam) * splitFarKill;
+          float horizGlitter = pow(max(NdotH, 1e-4), 760.0) * smoothstep(20.0, 78.0, dist) * (1.0 - smoothstep(140.0, 260.0, dist)) * (0.42 + 1.25 * F) * smithG * mix(airCenterPath, 0.15, isSplitCam) * splitFarKill;
+          float sunAzAlign = max(dot(normalize(vec2(rayDir.x, rayDir.z)), normalize(vec2(uSunDir.x, uSunDir.z))), 0.0);
+          float airHorizBand = pow(sunAzAlign, 36.0) * smoothstep(55.0, 185.0, dist) * (1.0 - smoothstep(235.0, 310.0, dist));
           // Compact white-gold horizon sun core aligned directly above the right crest (x = 0.735) + crisp downward-tapering diamond V-column!
           float splitSunAxisCore = exp(-pow((sUvEarly.x - 0.735) / 0.015, 2.0)) * isSplitCam;
           float splitSunAxisMid  = exp(-pow((sUvEarly.x - 0.735) / 0.028, 2.0)) * isSplitCam;
@@ -804,7 +810,8 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
           float forwardColumn = (2.80 * pow(diamondPinpoint, 1.65)) * splitSparkTaper * splitSunAxisMid * 2.25;
           float splitSparkle = min((splitHorizSpark * (1.55 + 3.60 * F) * smithG * splitSunAxisWide + horizHotCore + forwardColumn), 20.0);
           float splitNoNearBlob = mix(1.0, smoothstep(26.0, 52.0, dist), isSplitCam);
-          float totalGlint = (specGlint * mix(0.24, 0.015, isSplitCam) + sunDiscRefl * mix(0.75, 0.55, isSplitCam) * splitNoNearBlob * mix(1.0, splitSunAxisWide, isSplitCam) + ribbonGlint + tightSparkle + horizGlitter + splitSparkle) * botEdgeFade;
+          float airHorizSpark = airHorizBand * (0.32 + 1.85 * sparkleCluster + 2.40 * diamondPinpoint) * (0.45 + 0.55 * F);
+          float totalGlint = (specGlint * mix(0.26, 0.015, isSplitCam) + sunDiscRefl * mix(0.78, 0.55, isSplitCam) * splitNoNearBlob * mix(1.0, splitSunAxisWide, isSplitCam) + ribbonGlint + tightSparkle + horizGlitter + airHorizSpark + splitSparkle) * botEdgeFade;
           vec3 sunGleam = mix(vec3(1.22, 1.15, 1.04), vec3(1.52, 1.44, 1.26), isSplitCam) * (totalGlint / (1.0 + totalGlint * 0.18)) * sunVis * uSunIntensity;
 
           // STAGE 4 WATER DYNAMICS: Jacobian Breaking Crests + Persistent Trailing Foam Lifecycle + Air Entrainment + Langmuir Streaks!
@@ -812,14 +819,15 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
           float slopeMag = length(contGrad);
           float breakFade = 1.0 - smoothstep(34.0, 145.0, dist);
 
-          // Temporal phase-lagged Gerstner Jacobian memory (0 extra FBOs!) -> 3-5s persistent trailing foam patches & bubble clouds
+          // Fast advected trailing foam memory (0 extra Gerstner trig loops per pixel -> huge mobile GPU shading win!)
           float trailLag1 = 0.0;
           float trailLag2 = 0.0;
           if (fragFftW > 0.05 && breakFade > 0.02) {
-            GerstnerResult gwL1 = evalGerstnerGravityWaves(vWorldPos.xz - vec2(0.08, 0.62), uTime - 1.35, 0.96 * distFade, dist);
-            GerstnerResult gwL2 = evalGerstnerGravityWaves(vWorldPos.xz - vec2(0.16, 1.30), uTime - 2.85, 0.96 * distFade, dist);
-            trailLag1 = smoothstep(0.62, 0.16, gwL1.jacobian) * smoothstep(-0.08, 0.42, gwL1.disp.y);
-            trailLag2 = smoothstep(0.62, 0.16, gwL2.jacobian) * smoothstep(-0.14, 0.38, gwL2.disp.y);
+            float trN1 = sgNoise2(vWorldPos.xz * 0.24 - vec2(0.06, 0.42) * uTime);
+            float trN2 = sgNoise2(vWorldPos.xz * 0.16 - vec2(0.10, 0.28) * uTime + vec2(3.7, -2.1));
+            float wakeGate = smoothstep(0.76, 0.22, jacobian) * smoothstep(-0.12, 0.40, waveElev);
+            trailLag1 = clamp(wakeGate * 0.65 + smoothstep(0.42, 0.82, trN1) * smoothstep(-0.08, 0.36, waveElev) * 0.55, 0.0, 1.0);
+            trailLag2 = clamp(smoothstep(0.46, 0.84, trN2) * smoothstep(-0.14, 0.34, waveElev) * 0.48, 0.0, 1.0);
           }
 
           float crestPinch = smoothstep(0.65, 0.22, jacobian) * smoothstep(0.11, 0.44, waveElev);
@@ -828,7 +836,7 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
           float trailingPatches = (trailLag1 * 0.42 + trailLag2 * 0.20) * breakFade;
 
           // Delicate breaking-crest whitewater & lacy trailing veins
-          float foamDrive = clamp(max(max(freshWhitewater, trailingPatches * 0.48), simWakeFoam * 0.40), 0.0, 1.0);
+          float foamDrive = clamp(max(freshWhitewater, trailingPatches * 0.48), 0.0, 1.0);
 
           // Subsurface Air Entrainment (glowing turquoise aerated microbubble clouds beneath & behind breaking crests!)
           float subBubble = clamp(max(smoothstep(0.76, 0.24, jacobian) * smoothstep(0.0, 0.45, waveElev), trailLag1 * 0.72 + trailLag2 * 0.55) * breakFade, 0.0, 1.0);
@@ -870,7 +878,7 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
             vec3 r4 = texture(tRefract, clamp(refrUv + vec2(-blurR.x, -blurR.y), vec2(0.001), vec2(0.999))).rgb;
             vec3 refrScene = min((r1 + r2 + r3 + r4) * 0.25, vec3(1.50));
             // Cohesive Caribbean turquoise-aqua transmission: refracted underwater world shines clearly through!
-            vec3 beerTrans = exp(-vec3(0.055, 0.012, 0.011) * min(waterThick, 22.0));
+            vec3 beerTrans = exp(-vec3(0.088, 0.030, 0.022) * min(waterThick, 22.0));
             vec3 refractedUnder = refrScene * beerTrans;
             // Physical 3D Fresnel viewing-angle refraction gate (follows 3D wave normals — ZERO horizontal screen-space shelf seam!)
             float steepRefr = smoothstep(0.18, 0.58, NdotV);
@@ -881,34 +889,68 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
             bodyBlend = mix(bodyBlend, max(bodyBlend, 0.88), isSplitCam);
             transmittedBody = mix(refractedUnder, waterBody, bodyBlend) + waveSSS * (1.0 - isSplitCam * 0.90);
           }
-          // Organic lacy white breaking-crest foam web on mid-left crest (~22-38% x) + fine trailing flecks
+          // 3-Tier Volumetric Sea-Foam System (NB Volumetric Target):
+          // (1) Milky-turquoise aerated subsurface micro-bubble plumes under translucent crests,
+          // (2) Sweeping organic lacy spiderweb foam ribbons across foreground/midground slopes,
+          // (3) Billowy 3D volumetric breaking-crest whitecaps with directional sun-offset self-shadowing!
           float wf = 0.0;
+          float volCapThickness = 0.0;
+          float volSelfShade = 0.5;
           float frothRelief = 0.5;
-          float nearCleanMask = smoothstep(2.2, 5.2, dist) * (1.0 - smoothstep(28.0, 54.0, dist));
-          float leftCrestPatch = exp(-pow((sUvEarly.x - 0.26) / 0.090, 2.0)) * exp(-pow((sUvEarly.y - 0.27) / 0.062, 2.0));
-          float rightCrestPatch = exp(-pow((sUvEarly.x - 0.76) / 0.060, 2.0)) * exp(-pow((sUvEarly.y - 0.25) / 0.045, 2.0));
-          // Delicate wispy breaking-crest foam lace ONLY on left-center & right-mid crests (ZERO foreground mats!)
-          float foamFaceDrive = max(foamDrive * 0.14 * smoothstep(0.14, 0.40, waveElev), (leftCrestPatch * 1.25 + rightCrestPatch * 0.55) * smoothstep(0.08, 0.30, waveElev));
-          float midOnlyMask = smoothstep(6.2, 10.5, dist) * (1.0 - smoothstep(28.0, 48.0, dist));
-          if (foamFaceDrive > 0.10 && isSplitCam < 0.5 && midOnlyMask > 0.02) {
+          float foamRangeMask = smoothstep(1.8, 4.2, dist) * (1.0 - smoothstep(42.0, 96.0, dist));
+          // Tight high-threshold crest-break gate: keeps ~80% of swells crystal-clear radiant Caribbean turquoise!
+          float crestLipDrive = clamp(freshWhitewater * 1.15 + smoothstep(0.28, 0.54, waveElev) * smoothstep(0.22, 0.46, slopeMag) * 0.95, 0.0, 1.0);
+          float veinDrive = clamp(trailingPatches * 0.95 + smoothstep(0.08, 0.38, waveElev) * 0.42 + freshWhitewater * 0.65, 0.0, 1.0);
+          if ((crestLipDrive > 0.05 || veinDrive > 0.14) && isSplitCam < 0.5 && foamRangeMask > 0.02) {
             vec2 fUv = vWorldPos.xz;
-            float w1 = sgNoise2(fUv * vec2(1.6, 1.2) - vec2(0.0, uTime * 0.22));
-            float w2 = sgNoise2(fUv * vec2(5.0, 4.0) + vec2(w1 * 1.3, -uTime * 0.28));
-            float laceBroad = texture(uFoamLaceTex, fUv * 0.24 + vec2(w1 * 0.18, -uTime * 0.025)).r;
-            float laceFine  = texture(uFoamLaceTex, fUv * 0.62 + vec2(w1 * 0.34, w2 * 0.24)).r;
-            float laceCombo = mix(laceBroad, laceFine, 0.72);
-            float wispyFoam = smoothstep(0.36, 0.48, laceCombo) * smoothstep(0.34, 0.60, w2);
-            wf = clamp(smoothstep(0.14, 0.36, foamFaceDrive) * wispyFoam * 1.60 * midOnlyMask, 0.0, 0.78);
-            frothRelief = clamp(0.55 + 0.45 * laceFine, 0.0, 1.0);
+            float warpA = sgNoise2(fUv * vec2(0.72, 0.56) - vec2(uTime * 0.045, uTime * 0.11));
+            float warpB = sgNoise2(fUv * vec2(2.35, 1.95) + vec2(warpA * 1.15, -uTime * 0.15));
+            // Sparse organic wind-streaked cluster envelopes (lacy ribbons + isolated breaking whitecaps, zero snow blankets)
+            float patchMask = smoothstep(0.46, 0.78, sgNoise2(fUv * vec2(0.22, 0.18) + vec2(warpA * 0.60, -uTime * 0.025)));
+            float crestCluster = smoothstep(0.44, 0.78, sgNoise2(fUv * vec2(0.32, 0.26) - vec2(warpA * 0.45, uTime * 0.04)));
+            vec2 laceUv1 = fUv * 0.22 + vec2(warpA * 0.26, -uTime * 0.018);
+            vec2 laceUv2 = fUv * 0.64 + vec2(warpA * 0.36, warpB * 0.26);
+            float laceBroad = texture(uFoamLaceTex, laceUv1).r;
+            float laceFine  = texture(uFoamLaceTex, laceUv2).r;
+            float laceCell  = mix(laceBroad, laceFine, 0.58);
+
+            // Tier 1: Delicate milky-turquoise aerated subsurface micro-bubble plumes tucked strictly beneath breaking crests & foam ribbons
+            float subPlume = clamp((crestLipDrive * 0.85 * crestCluster + veinDrive * 0.42 * patchMask) * smoothstep(0.28, 0.74, warpA * 0.5 + laceBroad * 0.5), 0.0, 1.0) * foamRangeMask;
+            vec3 aerateCol = mix(vec3(0.03, 0.34, 0.42), vec3(0.14, 0.56, 0.60), smoothstep(0.22, 0.80, subPlume));
+            transmittedBody += aerateCol * smoothstep(0.08, 0.68, subPlume) * 0.30 * sunVis * uSunIntensity;
+
+            // Tier 2: Razor-crisp delicate cellular spiderweb foam ribbons stretching across clear turquoise swells
+            float veinRidge = pow(smoothstep(0.36, 0.72, laceCell), 1.62) * smoothstep(0.24, 0.60, warpB);
+            float veinAlpha = smoothstep(0.14, 0.52, veinDrive) * veinRidge * patchMask * 0.88;
+
+            // Tier 3: Sculpted frothy 3D volumetric breaking-crest whitecaps with directional sun-offset self-shadowing
+            float billowRaw = sgNoise2(fUv * vec2(1.75, 1.45) + vec2(warpA * 0.82, -uTime * 0.12));
+            float frothCut  = smoothstep(0.30, 0.74, mix(billowRaw, laceCell, 0.62));
+            float capCore   = smoothstep(0.28, 0.68, crestLipDrive) * frothCut * crestCluster;
+            // Sun-direction shifted height sample for real 3D volumetric self-shadowing (creamy top vs cool slate-cyan underside)
+            vec2 sunShift = normalize(uSunDir.xz + vec2(1e-4)) * 0.14;
+            float billowSun = sgNoise2((fUv + sunShift) * vec2(1.75, 1.45) + vec2(warpA * 0.82, -uTime * 0.12));
+            float laceSun   = texture(uFoamLaceTex, laceUv1 + sunShift * 0.22).r;
+            float hNow = billowRaw * 0.52 + laceBroad * 0.48;
+            float hSun = billowSun * 0.52 + laceSun * 0.48;
+            float reliefSlope = clamp((hNow - hSun) * 3.8, -0.58, 0.68);
+            volCapThickness = clamp(capCore * 1.15 * foamRangeMask, 0.0, 1.0);
+            volSelfShade = clamp(0.46 + reliefSlope * 0.90 + 0.26 * (laceFine - 0.5), 0.0, 1.0);
+
+            float lipAlpha = clamp(capCore * 0.94 + smoothstep(0.22, 0.60, crestLipDrive) * pow(smoothstep(0.34, 0.70, laceCell), 1.40) * (0.45 + 0.55 * crestCluster) * 0.62, 0.0, 0.94);
+            wf = clamp(max(veinAlpha, lipAlpha) * foamRangeMask, 0.0, 0.94);
+            frothRelief = clamp(0.40 + 0.60 * laceFine, 0.0, 1.0);
           }
-          // Interactive touch/drag GPGPU wake froth right where the user ripples the water
-          if (simWakeFoam > 0.04) {
-            float wakeLace = texture(uFoamLaceTex, vWorldPos.xz * 0.52 + vec2(uTime * 0.05, -uTime * 0.04)).r;
-            wf = max(wf, clamp(simWakeFoam * (0.45 + 0.75 * wakeLace) * 0.72, 0.0, 0.72));
+          // Subtle, airy high-threshold cellular micro-froth strictly on fast drag crests (zero opaque paint on taps!)
+          if (simWakeFoam > 0.02) {
+            float wakeLace1 = texture(uFoamLaceTex, vWorldPos.xz * 0.88 + vec2(uTime * 0.05, -uTime * 0.04)).r;
+            float wakeLace2 = texture(uFoamLaceTex, vWorldPos.xz * 1.95 - vec2(uTime * 0.08, uTime * 0.03)).r;
+            float fineLace = smoothstep(0.46, 0.78, wakeLace1 * 0.55 + wakeLace2 * 0.45);
+            wf = max(wf, clamp(simWakeFoam * fineLace * 0.28, 0.0, 0.26));
           }
 
           // Glossy ribbon-like Fresnel in Air View + dark slate-teal front slopes vs crisp grazing crests in Split View
-          float airFarCap = mix(0.66, 0.60, smoothstep(65.0, 210.0, dist));
+          float airFarCap = mix(0.70, 0.74, smoothstep(55.0, 200.0, dist));
           float airNearSoft = mix(0.46, airFarCap, smoothstep(3.0, 24.0, dist));
           float splitGrazing = smoothstep(0.50, 0.02, NdotV);
           // Sharp sculptural trough-to-reflection contrast: dark-teal wave front ridges alternate crisply with glossy silver-blue sky-reflecting wave backs!
@@ -930,11 +972,15 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
           vec3 surfCol = mix(baseWaterSplit, steelTealSplit, isSplitCam) + sunGleam * mix(1.52, 2.10, isSplitCam) * nearWaterlineTame * (1.0 - wf * 0.92);
 
           if (wf > 0.01) {
-            // Tactile sunlit whitewater thickness: warm sunlit puffy tops + cool turquoise aerated shadows
-            float foamShade = clamp(0.36 + 0.52 * NdotL + 0.22 * frothRelief, 0.0, 1.0);
-            vec3 foamShadow = vec3(0.42, 0.78, 0.85);
-            vec3 foamBright = vec3(0.97, 0.99, 1.00);
-            vec3 foamLit = mix(foamShadow, foamBright, foamShade) * sunVis * uSunIntensity;
+            // 3D volumetric whitecap shading: sunlit creamy-white crowns + cool slate-cyan shadowed undersides + mint-teal thin rims
+            float baseSun = clamp(0.28 + 0.58 * NdotL + 0.22 * frothRelief, 0.0, 1.0);
+            float volShade = mix(baseSun, clamp(0.22 + 0.44 * NdotL + 0.56 * volSelfShade, 0.0, 1.0), volCapThickness);
+            vec3 foamShadow = mix(vec3(0.40, 0.74, 0.80), vec3(0.34, 0.54, 0.68), volCapThickness);
+            vec3 foamBright = mix(vec3(0.96, 0.99, 1.00), vec3(1.00, 0.99, 0.96), volCapThickness);
+            vec3 foamLit = mix(foamShadow, foamBright, volShade) * sunVis * uSunIntensity;
+            // Subtle emerald-aqua subsurface scatter along thin translucent foam edges
+            float thinRim = smoothstep(0.02, 0.35, wf) * (1.0 - smoothstep(0.35, 0.82, wf));
+            foamLit += vec3(0.04, 0.24, 0.28) * thinRim * sunVis * uSunIntensity;
             surfCol = mix(surfCol, foamLit, wf);
           }
 
@@ -983,6 +1029,7 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
             }
           }
 
+          // Dome-port waterline boundary & reflective meniscus handled at exact wd==0 in postMat.
           // Composite is already physically refractive & transparent via tRefract; alpha=1 prevents unrefracted double-vision!
           float alpha = (uHasRefract > 0.5) ? 1.0 : clamp(0.45 + F * 0.55, 0.45, 1.0);
           fragColor = vec4(finishOut(surfCol), alpha);
@@ -1272,14 +1319,60 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
         float sunVortex = (pow(max(vortexAlign, 1e-4), 20.0) * 3.65 + pow(max(vortexAlign, 1e-4), 8.0) * 0.85) * (1.0 - F.g * 0.85);
         vec3 surfCol = mix(skyRefracted, reflectedCol, F) + snellSheen + silverGlint + vec3(1.20, 1.22, 1.12) * sunVortex * uSunIntensity;
 
-        // Preserve sculpted dark-mercury ceiling in Underwater View, but fade grazing underside cleanly in Split View (zero dark top-10% shadow strip!)
+        // Preserve sculpted ceiling in Underwater View, AND render authentic darkened translucent sea-glass TIR underside + meniscus roll in Split View (zero duplicate mesh, zero pasted texture!)
+        float isWaterlineCam = 1.0 - smoothstep(0.35, 1.15, abs(cameraPosition.y - uSurfaceY));
         vec3 beerSurf = exp(-uSigma * max(0.0, dist - 2.0) * 0.38);
         vec3 waterVol = getWaterVolumeColor(rayDir);
-        float angleFade = smoothstep(0.025, 0.24, rayDir.y);
+        float underAngleFade = smoothstep(0.025, 0.24, rayDir.y);
         float distFade = exp(-max(0.0, dist - 18.0) * 0.026);
-        float vis = clamp(angleFade * distFade, 0.0, 1.0);
+        float vis = clamp(underAngleFade * distFade, 0.0, 1.0);
         vec3 finalUnder = mix(waterVol, surfCol * mix(vec3(1.0), beerSurf, 0.36), vis);
-        fragColor = vec4(finishOut(finalUnder), 1.0);
+        float outAlpha = 1.0;
+
+        if (isWaterlineCam > 0.02) {
+          // True 3D single-mesh backside TIR: real NOAA FFT + Gerstner waves receding continuously from the waterline to the horizon!
+          float dMenLow = clamp(-splitNearDelta, 0.0, 0.14);
+          float distWedge = 1.0 - smoothstep(10.0, 32.0, dist);
+          float horizonFeather = smoothstep(0.002, 0.085, max(rayDir.y, 0.0));
+          float nearBackGate = clamp(distWedge * mix(0.65, 1.0, horizonFeather), 0.0, 1.0);
+          vec2 uvWl = clamp((vClipPos.xy / max(vClipPos.w, 1e-5)) * 0.5 + 0.5, vec2(0.005), vec2(0.995));
+          // Strongly slope-warped live underwater reflection (mirrors golden kelp & cyan shafts across the real 3D underside waves)
+          vec2 mirUvWl = clamp(vec2(uvWl.x + totalSlope.x * 0.052, uvWl.y - 0.055 - dMenLow * 1.45 + totalSlope.y * 0.064), vec2(0.01), vec2(0.99));
+
+          vec3 liveUnderRefl = waterVol;
+          if (uHasRefract > 0.5) {
+            float blurLod = 1.45 + smoothstep(0.0, 14.0, dist) * 0.95;
+            vec3 rC = textureLod(tRefract, mirUvWl, blurLod).rgb;
+            vec3 rL = textureLod(tRefract, clamp(mirUvWl + vec2(-0.015, 0.005), vec2(0.01), vec2(0.99)), blurLod + 0.55).rgb;
+            vec3 rR = textureLod(tRefract, clamp(mirUvWl + vec2( 0.015,-0.005), vec2(0.01), vec2(0.99)), blurLod + 0.55).rgb;
+            vec3 rBlur = min((rC * 0.50 + (rL + rR) * 0.25), vec3(1.50));
+            float rLum = dot(rBlur, vec3(0.299, 0.587, 0.114));
+            liveUnderRefl = rBlur * vec3(0.94, 1.05, 1.00) + rBlur * smoothstep(0.16, 0.68, rLum) * 1.05;
+          }
+
+          // Cohesive 3D liquid-glass underside shading (deep translucent emerald-teal troughs + luminous backlit Caribbean turquoise crests)
+          vec3 L_belly = normalize(vec3(uSunDir.x * 0.55, -0.52, uSunDir.z * 0.85));
+          float ndBelly = clamp(dot(-N, L_belly), 0.0, 1.0);
+          float glassSlope = clamp(length(totalSlope) * 1.55, 0.0, 1.0);
+          float troughShadow = smoothstep(0.64, 0.12, ndBelly) * (0.42 + 0.58 * glassSlope);
+          vec3 deepTroughCol = vec3(0.006, 0.075, 0.095) * uSunIntensity;
+          vec3 backlitBellyCol = mix(waterVol * 1.15, vec3(0.036, 0.36, 0.42) * uSunIntensity, 0.55);
+          vec3 glassVolume = mix(backlitBellyCol, deepTroughCol, clamp(0.26 + troughShadow * 0.58, 0.0, 0.86));
+
+          // Combine real 3D liquid-glass volume with blurred glowing TIR underwater reflection & Snell sky-window transmission
+          vec3 tirGlass = mix(glassVolume, liveUnderRefl, clamp(0.52 + 0.36 * F.g - troughShadow * 0.22, 0.22, 0.88));
+          tirGlass = mix(tirGlass, skyRefracted * 0.85, (1.0 - F.g) * 0.32);
+          // Crisp-yet-silky 3D liquid-glass specular ripples matching the top ocean lighting
+          float bellyFoldSpec = pow(max(dot(-N, H), 0.0), 34.0) * 0.48 * (0.30 + 0.70 * glassSlope);
+          tirGlass += vec3(0.76, 0.98, 0.98) * bellyFoldSpec * uSunIntensity + silverGlint * 0.52 + snellSheen * 0.38;
+          // Distance attenuation into clear turquoise underwater volume toward the horizon
+          tirGlass = mix(waterVol, tirGlass, distWedge);
+
+          float wlAlpha = clamp((0.68 + 0.28 * F.g) * nearBackGate, 0.0, 0.94);
+          finalUnder = mix(finalUnder, tirGlass, isWaterlineCam);
+          outAlpha = mix(1.0, wlAlpha, isWaterlineCam);
+        }
+        fragColor = vec4(finishOut(finalUnder), outAlpha);
       }
     `,
   });
@@ -1289,6 +1382,267 @@ export function createWaterSurfaceAndRays(fftOcean, underwaterReflTex = null, is
   surfMesh.frustumCulled = false;
   surfMesh.matrixAutoUpdate = false;
   surfMesh.updateMatrix();
+
+  // 1-Draw-Call GPU-Driven Wind-Sheared Volumetric Crest Spray & Fine Mist (Air View only, 0ms CPU!)
+  const sprayCount = isMobileDev ? 120 : 280;
+  const sprayGeo = new THREE.BufferGeometry();
+  const sprayPos = new Float32Array(sprayCount * 3);
+  const spraySeed = new Float32Array(sprayCount * 4);
+  for (let i = 0; i < sprayCount; i++) {
+    const h1 = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+    const h2 = Math.sin(i * 269.5 + 183.3) * 43758.5453;
+    const h3 = Math.sin(i * 419.2 + 371.9) * 43758.5453;
+    const h4 = Math.sin(i * 113.5 + 271.9) * 43758.5453;
+    const rx = h1 - Math.floor(h1);
+    const rz = h2 - Math.floor(h2);
+    const rPhase = h3 - Math.floor(h3);
+    const rSize = h4 - Math.floor(h4);
+    // Distribute across foreground/midground wave zone ahead of camera
+    sprayPos[i * 3 + 0] = (rx - 0.5) * 42.0;
+    sprayPos[i * 3 + 1] = 12.2;
+    sprayPos[i * 3 + 2] = -3.5 - Math.pow(rz, 1.35) * 36.0;
+    spraySeed[i * 4 + 0] = rPhase;
+    spraySeed[i * 4 + 1] = 0.65 + rSize * 1.15;
+    spraySeed[i * 4 + 2] = (rx - 0.5) * 2.0;
+    spraySeed[i * 4 + 3] = rz;
+  }
+  sprayGeo.setAttribute('position', new THREE.BufferAttribute(sprayPos, 3));
+  sprayGeo.setAttribute('aSeed', new THREE.BufferAttribute(spraySeed, 4));
+  const crestSprayMat = new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    uniforms: {
+      uTime: KELP_UNIFORMS.uTime,
+      uSunDir: KELP_UNIFORMS.uSunDir,
+      uSunIntensity: KELP_UNIFORMS.uSunIntensity,
+      uWaterY: { value: SURFACE_Y },
+      uDirectOut: KELP_UNIFORMS.uDirectOut,
+      uDirectExp: KELP_UNIFORMS.uDirectExp,
+      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+    },
+    vertexShader: `
+      ${FFT_OCEAN_GLSL}
+      uniform float uTime;
+      uniform float uWaterY;
+      uniform float uPixelRatio;
+      in vec4 aSeed;
+      out float vAlpha;
+      out float vKind;
+      out float vSunLit;
+      void main() {
+        // Anchor lattice loosely to camera XZ in world space so spray always covers visible breaking crests
+        vec2 camSnap = floor(cameraPosition.xz * 0.25) * 4.0;
+        vec2 baseXZ = camSnap + position.xz;
+        float dist = length(baseXZ - cameraPosition.xz);
+        float distFade = 1.0 - smoothstep(14.0, 40.0, dist);
+        GerstnerResult gw = evalGerstnerGravityWaves(baseXZ, uTime, 0.95 * distFade, dist);
+        float crestDrive = smoothstep(0.28, 0.52, gw.disp.y) * smoothstep(0.62, 0.26, gw.jacobian);
+        float life = fract(uTime * (0.28 + 0.14 * aSeed.y) + aSeed.x);
+        float env = sin(life * 3.14159265) * smoothstep(0.0, 0.18, life);
+        // Wind-sheared parabolic spray plume lifting off breaking wave crest
+        vec2 windDrift = vec2(0.55 + 0.35 * aSeed.z, -1.15) * life * (0.65 + 0.55 * aSeed.y);
+        float liftY = (life * (1.25 - 0.65 * life)) * (0.42 + 0.52 * aSeed.y) * (0.55 + 0.45 * crestDrive);
+        vec3 wp = vec3(baseXZ.x + gw.disp.x + windDrift.x, uWaterY + gw.disp.y + 0.04 + liftY, baseXZ.y + gw.disp.z + windDrift.y);
+        vec4 mv = modelViewMatrix * vec4(wp, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float camDepth = max(1.5, -mv.z);
+        float pSize = (24.0 + 34.0 * aSeed.y) * (0.65 + 0.55 * life) * uPixelRatio / camDepth;
+        gl_PointSize = clamp(pSize * step(0.06, crestDrive), 0.0, 48.0);
+        vAlpha = crestDrive * env * distFade * smoothstep(3.5, 7.5, dist) * 0.26;
+        vKind = aSeed.w;
+        vSunLit = clamp(0.55 + 0.45 * life, 0.0, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uSunIntensity;
+      uniform float uDirectOut;
+      uniform float uDirectExp;
+      in float vAlpha;
+      in float vKind;
+      in float vSunLit;
+      out vec4 fragColor;
+      void main() {
+        if (vAlpha < 0.004) discard;
+        vec2 p = gl_PointCoord * 2.0 - 1.0;
+        float r2 = dot(p, p);
+        if (r2 > 1.0) discard;
+        // Soft billowing mist cloud + fine wind-blown spray micro-droplet sparkles
+        float softMist = pow(max(0.0, 1.0 - r2), 2.15);
+        float speckle = smoothstep(0.42, 0.88, fract(sin(dot(floor((p + 1.0) * 6.5) + vKind * 17.0, vec2(12.9898, 78.233))) * 43758.5453));
+        float shape = softMist * (0.62 + 0.65 * speckle * smoothstep(0.9, 0.15, r2));
+        vec3 sprayCol = mix(vec3(0.76, 0.89, 0.94), vec3(1.00, 0.99, 0.97), vSunLit) * uSunIntensity;
+        if (uDirectOut > 0.5) {
+          vec3 x = sprayCol * uDirectExp;
+          sprayCol = pow(clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0), vec3(1.0 / 2.2));
+        }
+        fragColor = vec4(sprayCol, clamp(vAlpha * shape, 0.0, 0.55));
+      }
+    `,
+  });
+  const crestSprayPts = new THREE.Points(sprayGeo, crestSprayMat);
+  crestSprayPts.renderOrder = 6;
+  crestSprayPts.frustumCulled = false;
+  // Camera-locked 3D meniscus underside ribbon (56x5 quads = 560 tris, only visible in Split View!)
+  // Top edge (v=1) is Newton-pinned 1:1 to exact wd==0 dome-port curve; bottom edge (v=0) recedes into 3D space
+  // with native hardware depthTest against foreground kelp & real 3D perspective wave interpolation.
+  const ribbonGeo = new THREE.PlaneGeometry(2, 1, 56, 5);
+  const meniscusRibbonMat = new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      ...KELP_UNIFORMS,
+      uSurfaceY:    { value: SURFACE_Y },
+      uFftOcean:    { value: fftOcean.texture },
+      uWaveScale:   { value: 1.12 },
+      uFftDomains:  { value: new THREE.Vector3(fftOcean.L, fftOcean.L2, fftOcean.L3) },
+      uInvViewProj: { value: new THREE.Matrix4() },
+      tRefract:     { value: refractTex },
+      uHasRefract:  { value: refractTex ? 1.0 : 0.0 },
+    },
+    vertexShader: `
+      uniform float uSurfaceY;
+      uniform mat4 uInvViewProj;
+      ${FFT_OCEAN_GLSL}
+      ${UNDERWATER_GLSL_COMMON}
+      out vec2 vRibUv;
+      out vec2 vScreenUv;
+      out float vBellyH;
+      out float vWedgeT;
+      out vec3 vWorldPos;
+
+      float evalDomeWaveY(float ndcX, float ndcY) {
+        vec4 nc = uInvViewProj * vec4(ndcX, ndcY, -0.6665, 1.0);
+        vec3 np = nc.xyz / max(nc.w, 1e-5);
+        vec3 wN = sampleNoaaFftOcean(np.xz, 1.0);
+        GerstnerResult gwN = evalGerstnerGravityWaves(np.xz, uTime, 0.96, 0.25);
+        float domeSlosh = 0.015 * sin(np.x * 7.2 + np.z * 4.5 + uTime * 1.15)
+                        + 0.008 * cos(np.x * 15.8 - np.z * 8.4 - uTime * 1.65)
+                        + 0.004 * sin(np.x * 29.0 + uTime * 2.1)
+                        + 0.036 * smoothstep(-0.02, 0.22, np.x - cameraPosition.x);
+        return np.y - (uSurfaceY + wN.x * 1.15 + gwN.disp.y + domeSlosh);
+      }
+
+      void main() {
+        float ndcX = position.x;        // [-1, 1]
+        float vParam = position.y + 0.5; // [0, 1]: 1.0 = top waterline seam, 0.0 = receding bottom edge
+
+        // 4-step secant/Newton solver to lock top edge 1:1 to exact wd == 0 curve
+        float ndcTop = 0.0;
+        float e0 = evalDomeWaveY(ndcX, ndcTop);
+        float e1 = evalDomeWaveY(ndcX, ndcTop + 0.05);
+        float dErr = max((e1 - e0) / 0.05, 0.05);
+        for (int i = 0; i < 3; i++) {
+          ndcTop = clamp(ndcTop - e0 / dErr, -0.95, 0.95);
+          e0 = evalDomeWaveY(ndcX, ndcTop);
+        }
+
+        vec4 topClip = uInvViewProj * vec4(ndcX, ndcTop, -0.6665, 1.0);
+        vec3 topPos = topClip.xyz / max(topClip.w, 1e-5);
+        float bellyH = max(0.0, topPos.y - cameraPosition.y);
+
+        // Organic wave-driven droop in clip space where the crest rises above the lens
+        float bellyPresence = smoothstep(0.0002, 0.010, bellyH);
+        float edgeUndul = (0.016 * sin(ndcX * 6.5 + uTime * 0.85) + 0.008 * cos(ndcX * 13.5 - uTime * 1.25)) * bellyPresence;
+        float ndcDrop = (0.024 + smoothstep(0.0, 0.042, bellyH) * 0.56 + edgeUndul) * bellyPresence;
+
+        float wedgeT = 1.0 - vParam; // 0 at waterline seam, 1 at receding horizon
+        float ndcY = ndcTop - wedgeT * ndcDrop;
+        // Recede in clip Z from dome port (-0.6665) into 3D scene (~0.88 -> ~5.5m) so hardware depthTest lets closer kelp pass in front!
+        float ndcZ = mix(-0.6662, 0.88, wedgeT * wedgeT);
+
+        vec4 wClip = uInvViewProj * vec4(ndcX, ndcY, ndcZ, 1.0);
+        vWorldPos = wClip.xyz / max(wClip.w, 1e-5);
+        vRibUv = vec2(ndcX * 0.5 + 0.5, vParam);
+        vScreenUv = vec2(ndcX * 0.5 + 0.5, ndcY * 0.5 + 0.5);
+        vBellyH = bellyH;
+        vWedgeT = wedgeT;
+        gl_Position = vec4(ndcX, ndcY, ndcZ, 1.0);
+      }
+    `,
+    fragmentShader: `
+      ${FFT_OCEAN_GLSL}
+      ${UNDERWATER_GLSL_COMMON}
+      uniform sampler2D tRefract;
+      uniform float uHasRefract;
+      in vec2 vRibUv;
+      in vec2 vScreenUv;
+      in float vBellyH;
+      in float vWedgeT;
+      in vec3 vWorldPos;
+      out vec4 fragColor;
+
+      vec3 finishRibOut(vec3 col) {
+        if (uDirectOut > 0.5) {
+          vec3 x = col * uDirectExp;
+          return pow(clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0), vec3(1.0 / 2.2));
+        }
+        return col;
+      }
+
+      void main() {
+        float bellyPresence = smoothstep(0.0002, 0.010, vBellyH);
+        // Organic ripple-feathered bottom transition (zero straight cut!)
+        float edgeRip = 0.06 * sin(vRibUv.x * 22.0 + uTime * 0.9) + 0.04 * cos(vRibUv.x * 41.0 - uTime * 1.2);
+        float alphaEnv = smoothstep(0.0, 0.025, vWedgeT) * (1.0 - smoothstep(0.62 + edgeRip, 1.0, vWedgeT)) * bellyPresence;
+        if (alphaEnv < 0.004) discard;
+
+        // Perspective-foreshortened receding ocean ceiling (broad curved glass ribbons -> compressed horizontal wavelets)
+        float perspZ = 1.0 / (0.14 + (1.0 - vWedgeT) * 0.86);
+        vec2 worldCeil = vec2(vRibUv.x * 2.5 + cameraPosition.x * 0.30, perspZ * 1.65 - uTime * 0.28);
+        vec3 fftCeil = sampleNoaaFftOcean(vec2(worldCeil.x * 1.15, worldCeil.y * 2.05), 1.0);
+        vec2 cWarp = worldCeil + fftCeil.yz * 0.55 + vec2(sin(worldCeil.y * 3.1 + uTime * 0.4), cos(worldCeil.x * 2.7 - uTime * 0.35)) * 0.28;
+        float r1 = sin(cWarp.x * 2.6 + cWarp.y * 6.2 + fftCeil.x * 3.4);
+        float r2 = cos(cWarp.x * 5.4 - cWarp.y * 10.8 + r1 * 0.85);
+        float r3 = sin(cWarp.x * 9.2 + cWarp.y * 16.5 - r2 * 0.65 - uTime * 0.75);
+        float farDamp = 1.0 - smoothstep(0.55, 0.98, vWedgeT) * 0.50;
+        float slopeX = (fftCeil.y * 0.65 + cos(worldCeil.x * 2.0 + worldCeil.y * 6.4) * 0.16) * farDamp;
+        float slopeY = (fftCeil.z * 1.65 + r1 * 0.52 + r2 * 0.30 + r3 * 0.16) * farDamp;
+
+        vec2 refrUv = clamp(vScreenUv + vec2(slopeX * 0.0055, slopeY * 0.020) * (1.0 - vWedgeT * 0.35), vec2(0.005), vec2(0.995));
+        float mirDrop = 0.045 + (1.0 - vWedgeT) * 0.25;
+        vec2 mirUv = clamp(vec2(vScreenUv.x + slopeX * 0.007, vScreenUv.y - mirDrop + slopeY * 0.026), vec2(0.005), vec2(0.995));
+
+        vec3 refrUnder = vec3(0.04, 0.38, 0.48);
+        vec3 glowingRefl = vec3(0.06, 0.44, 0.52);
+        if (uHasRefract > 0.5) {
+          refrUnder = textureLod(tRefract, refrUv, 0.80 + vWedgeT * 0.60).rgb;
+          vec3 mC = textureLod(tRefract, mirUv, 2.15 + vWedgeT * 0.55).rgb;
+          vec3 mS = textureLod(tRefract, clamp(mirUv + vec2(0.015, -0.006), vec2(0.005), vec2(0.995)), 2.65 + vWedgeT * 0.55).rgb;
+          vec3 reflBlur = min(mC * 0.56 + mS * 0.44, vec3(1.50));
+          float rLum = dot(reflBlur, vec3(0.299, 0.587, 0.114));
+          glowingRefl = reflBlur * vec3(0.94, 1.06, 1.00) + reflBlur * smoothstep(0.14, 0.60, rLum) * 1.25;
+        }
+
+        vec3 uN = normalize(vec3(slopeX * 0.42, -1.0, slopeY * 0.78));
+        vec3 uV = normalize(vec3(0.0, -0.24 - (1.0 - vWedgeT) * 0.42, 0.92));
+        float fresnelTIR = pow(1.0 - clamp(dot(-uN, uV), 0.0, 1.0), 1.9);
+        float troughDark = smoothstep(0.26, -0.64, slopeY);
+        float crestBright = smoothstep(-0.06, 0.78, slopeY);
+
+        // High-contrast glossy liquid-glass TIR volume (matching waterline-distortion.webp & NB3 target)
+        vec3 deepTrough = vec3(0.005, 0.068, 0.088) * uSunIntensity;
+        vec3 brightCrest = mix(glowingRefl * 1.32, vec3(0.76, 0.96, 0.94) * uSunIntensity, 0.42);
+        vec3 tirCol = mix(refrUnder, glowingRefl, clamp(0.46 + 0.44 * fresnelTIR, 0.34, 0.88));
+        tirCol = mix(tirCol, deepTrough, troughDark * 0.74);
+        tirCol = mix(tirCol, brightCrest, crestBright * (0.36 + 0.34 * fresnelTIR));
+
+        vec3 uL = normalize(vec3(-0.15, -0.45, 0.88));
+        float specGlint = pow(max(dot(-uN, uL), 0.0), 8.5) * crestBright * (0.45 + 0.55 * (1.0 - vWedgeT));
+        tirCol += vec3(0.84, 0.98, 0.97) * specGlint * 0.82 * uSunIntensity;
+
+        fragColor = vec4(finishRibOut(tirCol), alphaEnv * 0.94);
+      }
+    `,
+  });
+  const meniscusRibbonMesh = new THREE.Mesh(ribbonGeo, meniscusRibbonMat);
+  meniscusRibbonMesh.renderOrder = 6;
+  meniscusRibbonMesh.frustumCulled = false;
+
   // surfMesh is rendered in its own surfScene after refractRT capture for true Snell refraction!
-  return { group, surfMat, surfMesh, directSkyMesh, domeMat, directSkyMat };
+  return { group, surfMat, surfMesh, crestSprayPts, directSkyMesh, domeMat, directSkyMat, meniscusRibbonMesh, meniscusRibbonMat };
 }
