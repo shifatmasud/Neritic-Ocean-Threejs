@@ -7,19 +7,6 @@ import {
   getCorridorCenterX,
   createRng,
 } from './kelpConstants.js';
-import { NANO_CAUSTIC_URI } from './nanoPbrMaps.js';
-
-function loadNanoCausticTex() {
-  const tex = new THREE.TextureLoader().load(NANO_CAUSTIC_URI);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = 16;
-  tex.colorSpace = THREE.NoColorSpace;
-  tex.generateMipmaps = true;
-  return tex;
-}
 
 // =========================================================================
 // SUNLIT SANDY SEABED & WEATHERED REEF BOULDERS — V7 PHYSICAL UNDERWATER LIGHT
@@ -80,7 +67,6 @@ export function createSeabedAndRocks(stalks = [], isLite = false) {
       tSandColor: { value: SEABED_SCANS.sandColor },
       tSandNor:   { value: isLite ? dummyScanTex : SEABED_SCANS.sandNor },
       tSandRough: { value: isLite ? dummyScanTex : SEABED_SCANS.sandRough },
-      uCausticTex: { value: KELP_UNIFORMS.tWorldCaustic.value },
     },
     vertexShader: /* glsl */ `
       out vec3 vWorldPos;
@@ -98,7 +84,6 @@ export function createSeabedAndRocks(stalks = [], isLite = false) {
       uniform sampler2D tSandColor;
       uniform sampler2D tSandNor;
       uniform sampler2D tSandRough;
-      uniform sampler2D uCausticTex;
 
       in vec3 vWorldPos;
       in vec3 vNormal;
@@ -171,47 +156,16 @@ export function createSeabedAndRocks(stalks = [], isLite = false) {
         vec3 sunLight = sandSun * (0.06 + 0.86 * NdotL) * mix(canopyShadow, gi.sunTrans, 0.45) * dapple * uSunIntensity;
         vec3 bakedIndirect = gi.indirect * 0.44;
 
-        // Nano Banana 3 photographic optical Voronoi caustic light web projected along sun rays!
-        float bedDepth = max(0.5, 12.2 - vWorldPos.y);
-        vec2 projXZ = vWorldPos.xz + sunDir.xz * (bedDepth / max(0.45, 1.85 * sunDir.y));
-        // NANO_CAUSTIC_URI already contains 5x5 Voronoi cells per tile -> 0.085 scale gives large sweeping ~2m optical cells!
-        // Sharpened optical Voronoi ridge map (full [0..1] dynamic range) -> razor-thin golden-white filaments!
-        // Soft-edged optical caustics with subtle physical RGB prism fringes (zero sharp Voronoi cut-outs!)
-        ${isLite ? "vec2 bedWarp = vec2(0.0);" : "vec2 bedWarp = vec2(sgNoise2(projXZ * 0.24 + vec2(1.3, -2.1)), sgNoise2(projXZ * 0.27 + vec2(-3.1, 2.7))) - 0.5;"}
-        vec2 cUv1 = (projXZ + bedWarp * 0.85) * 0.125 + vec2(uTime * 0.011, uTime * 0.008);
-        vec2 cUv2 = (projXZ - bedWarp * 0.65) * 0.195 + vec2(-uTime * 0.009 + 0.37, uTime * 0.012 - 0.21);
-        // Delicate, luminous soft-shouldered optical Voronoi caustic filaments with subtle cyan/amber-magenta RGB prism fringes!
-        vec2 disp1 = vec2(0.0068, -0.0046);
-        vec2 disp2 = vec2(-0.0050, 0.0034);
-        float cLod = clamp(log2(max(bedCamDist * 0.16, 1.0)) + 0.48, 0.48, 2.75);
-        float cSoftLod = min(cLod + 0.95, 3.7);
-
-        ${isLite ? `
-        float cRawL = textureLod(uCausticTex, cUv1, cLod).r;
-        float cPowL = pow(smoothstep(0.26, 0.84, cRawL), 1.62);
-        vec3 softCaust = vec3(cPowL * 1.12, cPowL * 1.24, cPowL * 1.08);` : `
-        vec3 raw1 = vec3(
-          mix(textureLod(uCausticTex, cUv1 + disp1, cLod).r, textureLod(uCausticTex, cUv1 + disp1 * 1.32, cSoftLod).r, 0.26),
-          mix(textureLod(uCausticTex, cUv1,         cLod).r, textureLod(uCausticTex, cUv1,                cSoftLod).r, 0.26),
-          mix(textureLod(uCausticTex, cUv1 - disp1, cLod).r, textureLod(uCausticTex, cUv1 - disp1 * 1.32, cSoftLod).r, 0.26)
-        );
-        vec3 raw2 = vec3(
-          textureLod(uCausticTex, cUv2 + disp2, cLod + 0.26).r,
-          textureLod(uCausticTex, cUv2,         cLod + 0.26).r,
-          textureLod(uCausticTex, cUv2 - disp2, cLod + 0.26).r
-        );
-        vec3 c1 = pow(smoothstep(vec3(0.28), vec3(0.86), raw1), vec3(1.68));
-        vec3 c2 = pow(smoothstep(vec3(0.30), vec3(0.86), raw2), vec3(1.72));
-        vec3 softCaustRGB = (c1 * 0.86 + c2 * 0.62) * (0.78 + 0.56 * dot(c2, vec3(0.333)));
-        float softLum = dot(softCaustRGB, vec3(0.333));
-        vec3 softCaust = mix(vec3(softLum), softCaustRGB, 0.95);`}
-        float caustFade = exp(-max(0.0, -vWorldPos.z - 0.8) * 0.044);
-        vec3 caustTint = vec3(1.36, 1.48, 1.28);
-        vec3 causticLight = sandSun * caustTint * softCaust * (0.20 + 1.82 * (1.0 - bankMask * 0.72)) * mix(canopyShadow * gi.ao, gi.sunTrans, 0.52) * giSun * caustFade * 1.72 * uSunIntensity;
+        // Unified ocean-surface-back projected caustic web (1:1 aligned with rocks, kelp, eelgrass, floats, fish & sunbeams!)
+        vec3 softCaust = sampleWorldCausticsEx(vWorldPos, uTime, bedCamDist);
+        float caustFade = exp(-max(0.0, -vWorldPos.z - 0.5) * 0.052) * (1.0 - smoothstep(14.0, 34.0, bedCamDist));
+        vec3 caustTint = vec3(1.12, 1.14, 0.98);
+        vec3 causticLight = sandSun * caustTint * softCaust * (0.14 + 1.38 * (1.0 - bankMask * 0.78)) * mix(canopyShadow * gi.ao, gi.sunTrans, 0.52) * giSun * caustFade * 1.55 * uSunIntensity;
 
         vec3 warmIndirect = mix(bakedIndirect * 0.74, vec3(dot(bakedIndirect, vec3(0.32, 0.56, 0.12))) * vec3(1.12, 1.04, 0.90), (1.0 - bankMask) * 0.72);
         float flankShadow = mix(1.0, 0.68, bankMask);
-        vec3 lit = albedo * (sunLight * mix(1.0, gi.ao, 0.98) * flankShadow + warmIndirect * 0.78 + causticLight * mix(1.0, gi.ao, 0.92));
+        // Energy-conserving wave-lens contrast: slightly deeper shadowed troughs make the continuous caustic filaments pop!
+        vec3 lit = albedo * (sunLight * 0.70 * mix(1.0, gi.ao, 0.98) * flankShadow + warmIndirect * 0.74 + causticLight * mix(1.0, gi.ao, 0.92));
         vec3 foggedBed = applyUnderwaterFog(lit, vWorldPos, cameraPosition);
         float bedHorizDist = length(vWorldPos.xz - cameraPosition.xz);
         float bedRadialFade = smoothstep(28.0, 62.0, bedHorizDist);
@@ -235,7 +189,6 @@ export function createSeabedAndRocks(stalks = [], isLite = false) {
       tRockColor:  { value: SEABED_SCANS.rockColor },
       tRockNor:    { value: isLite ? dummyScanTex : SEABED_SCANS.rockNor },
       tRockRough:  { value: isLite ? dummyScanTex : SEABED_SCANS.rockRough },
-      uCausticTex: { value: seabedMat.uniforms.uCausticTex.value },
     },
     vertexShader: /* glsl */ `
       out vec3 vWorldPos;
@@ -263,7 +216,6 @@ export function createSeabedAndRocks(stalks = [], isLite = false) {
       uniform sampler2D tRockColor;
       uniform sampler2D tRockNor;
       uniform sampler2D tRockRough;
-      uniform sampler2D uCausticTex;
 
       in vec3 vWorldPos;
       in vec3 vNormal;

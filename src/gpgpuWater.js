@@ -26,14 +26,14 @@ const dropShaderFs = /* glsl */ `
     vec4 info = texture2D(u_texture, v_uv);
     float d = length((v_uv - u_center) * u_worldSize);
     float r = d / max(u_radius, 0.01);
-    if (r < 2.8) {
-      float env = exp(-0.52 * r * r);
-      float rings = sin(r * 4.6) * env * smoothstep(0.0, 0.38, r);
-      info.g += rings * u_strength;
-      info.r += rings * u_strength * 0.30;
+    if (r < 1.45) {
+      float env = exp(-2.15 * r * r);
+      float impulse = (0.5 + 0.5 * cos(min(r * 2.15, 3.14159265))) * env;
+      info.g += impulse * u_strength;
+      info.r += impulse * u_strength * 0.24;
     }
-    info.r = clamp(info.r, -0.85, 0.85);
-    info.g = clamp(info.g, -0.42, 0.42);
+    info.r = clamp(info.r, -0.45, 0.45);
+    info.g = clamp(info.g, -0.26, 0.26);
     gl_FragColor = info;
   }
 `;
@@ -58,18 +58,15 @@ const wakeShaderFs = /* glsl */ `
     float h = clamp(dot(pa, ba) / max(segLen * segLen, 1e-6), 0.0, 1.0);
     float d = length(pa - ba * h);
     float r = d / max(u_radius, 0.01);
-    if (r < 2.6) {
-      vec2 dir = ba / max(segLen, 1e-5);
-      float along = dot(p, dir);
-      float env = exp(-0.98 * r * r);
-      float chevron = 0.68 + 0.32 * sin(along * 8.5 - d * 10.5);
-      float profile = (1.0 - 0.64 * r * r) * env * chevron;
-      float tipTaper = smoothstep(0.0, 0.16, h) * mix(1.0, 0.88, smoothstep(0.84, 1.0, h));
+    if (r < 1.55) {
+      float env = exp(-1.85 * r * r);
+      float profile = (1.0 - 0.58 * r * r) * env;
+      float tipTaper = smoothstep(0.0, 0.18, h) * mix(1.0, 0.85, smoothstep(0.82, 1.0, h));
       info.g += profile * u_strength * tipTaper;
-      info.r += profile * u_strength * 0.22 * tipTaper;
+      info.r += profile * u_strength * 0.16 * tipTaper;
     }
-    info.r = clamp(info.r, -0.85, 0.85);
-    info.g = clamp(info.g, -0.42, 0.42);
+    info.r = clamp(info.r, -0.45, 0.45);
+    info.g = clamp(info.g, -0.26, 0.26);
     gl_FragColor = info;
   }
 `;
@@ -113,8 +110,8 @@ const updateShaderFs = /* glsl */ `
     float boxAbsorb = smoothstep(0.0, 0.07, edge);
     float absorb = mix(0.84, 1.0, boxAbsorb);
 
-    info.r = clamp(info.r * absorb, -0.85, 0.85);
-    info.g = clamp(info.g * absorb, -0.42, 0.42);
+    info.r = clamp(info.r * absorb, -0.45, 0.45);
+    info.g = clamp(info.g * absorb, -0.26, 0.26);
     gl_FragColor = info;
   }
 `;
@@ -148,7 +145,7 @@ const normalShaderFs = /* glsl */ `
 
     vec2 g = vec2(dhdx, dhdz);
     float gm = length(g);
-    float maxSlope = 0.38;
+    float maxSlope = 0.54;
     if (gm > 1e-5) {
       g *= (maxSlope * tanh(gm / maxSlope)) / gm;
     }
@@ -251,7 +248,7 @@ export class GPGPUWater {
 
     const cellX = worldW / size;
     const cellZ = worldH / size;
-    const waveSpeed = 2.0;
+    const waveSpeed = 2.75;
     const fixedDt = 1.0 / 60.0;
     const cx = Math.min(0.45, Math.pow((waveSpeed * fixedDt) / cellX, 2));
     const cz = Math.min(0.45, Math.pow((waveSpeed * fixedDt) / cellZ, 2));
@@ -288,7 +285,7 @@ export class GPGPUWater {
         u_texture: { value: null },
         u_delta: { value: new THREE.Vector2(1 / size, 1 / size) },
         u_c2: { value: new THREE.Vector2(cx, cz) },
-        u_damping: { value: 0.990 },
+        u_damping: { value: 0.980 },
       },
       vertexShader: commonVertexShader,
       fragmentShader: updateShaderFs,
@@ -300,7 +297,7 @@ export class GPGPUWater {
         u_texture: { value: null },
         u_delta: { value: new THREE.Vector2(1 / size, 1 / size) },
         u_cellSize: { value: new THREE.Vector2(cellX, cellZ) },
-        u_heightScale: { value: 0.24 },
+        u_heightScale: { value: 0.44 },
       },
       vertexShader: commonVertexShader,
       fragmentShader: normalShaderFs,
@@ -358,7 +355,7 @@ export class GPGPUWater {
 
   advance(dt) {
     if (this._energy <= 0.002) return false;
-    this._energy = Math.max(0.0, this._energy - dt * 0.28);
+    this._energy = Math.max(0.0, this._energy - dt * 0.36);
     const FIXED_DT = 1.0 / 60.0;
     // Cap accumulator to 1.5x FIXED_DT so a slow frame never triggers a 3-step cascade spike
     this._accum = Math.min(this._accum + dt, FIXED_DT * 1.5);
