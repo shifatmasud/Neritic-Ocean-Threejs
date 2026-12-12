@@ -505,7 +505,7 @@ function createMeadowLakeUnderwaterGrassMaterial(opts = {}) {
         vec3 caustW = sampleWorldCaustics(vFolWorldPos, uTime);
         float caustFade = exp(-max(0.0, -vFolWorldPos.z - 1.5) * 0.036);
         float eelCaustOcc = max(NdotL, 0.0) * mix(canopyShadow, gi.sunTrans, 0.62) * gi.ao;
-        vec3 causticLight = vec3(1.28, 1.40, 1.16) * caustW * eelCaustOcc * caustFade * 2.90 * uSunIntensity;
+        vec3 causticLight = vec3(1.14, 1.22, 1.02) * caustW * eelCaustOcc * caustFade * 1.45 * uSunIntensity;
 
         // Warm honey-olive backlit SSS + wet cuticle specular sheen on upper 3D blade arcs
         float wrapL = max(dot(fN, uSunDir) * 0.65 + 0.35, 0.0);

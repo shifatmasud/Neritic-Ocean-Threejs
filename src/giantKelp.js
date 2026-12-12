@@ -119,7 +119,7 @@ class KelpChains {
   }
 
   update(delta, curStr = 1.0) {
-    this.carry = Math.min(this.carry + Math.max(0, delta), STEP * 1.15);
+    this.carry = Math.min(this.carry + Math.max(0, delta), STEP * 3.0);
     while (this.carry >= STEP) {
       this.last.set(this.position);
       this.step(STEP, curStr);
@@ -136,7 +136,7 @@ class KelpChains {
     const p = this.position;
     const q = this.previous;
     const water = this.water;
-    const fresh = (this.ticks++ % 2) === 0;
+    const fresh = true;
     const sampled = this.sampled;
     const smooth = 1.0 - Math.exp(-dt * 1.4);
     const N = this.nodes;
@@ -400,7 +400,7 @@ function create17KelpMaterials(isLite = false) {
       out vec3 vNormal;
       out vec3 vAcross;
       out vec2 vLeafUv;
-      out float vCaust;`}
+`}
 
       void main() {
         float u = position.x;
@@ -560,7 +560,7 @@ function create17KelpMaterials(isLite = false) {
         vNormal = finalN;
         vAcross = across;
         vLeafUv = vec2(u, w);
-        vCaust = sampleOrganicCaustics(placed, uTime) * max(0.0, finalN.y * 0.5 + 0.5);`}
+`}
 
         gl_Position = projectionMatrix * viewMatrix * vec4(placed, 1.0);
       }
@@ -583,7 +583,6 @@ function create17KelpMaterials(isLite = false) {
       in vec3 vNormal;
       in vec3 vAcross;
       in vec2 vLeafUv;
-      in float vCaust;
       out vec4 fragColor;
 
       void main() {
@@ -757,7 +756,8 @@ function create17KelpMaterials(isLite = false) {
         vec3 floatSss = sunCol * vec3(1.22, 0.80, 0.10) * col * (0.14 + 1.45 * backS + 0.48 * rimS) * uSunIntensity;
         BakedGISample gi = sampleBakedGI(vWorldPos, N);
         float giSun = mix(0.30, 1.10, gi.sunTrans);
-        vec3 lit = col * (sunCol * (0.06 + 0.96 * NdotL) * giSun * uSunIntensity + gi.indirect * 0.48) + floatSss * giSun + sunCol * vec3(1.0, 0.95, 0.65) * spec * giSun;
+        vec3 floatCaust = sampleWorldCaustics(vWorldPos, uTime) * pow(max(NdotL, 0.0), 0.85) * smoothstep(0.18, 0.88, gi.sunTrans) * gi.ao;
+        vec3 lit = col * (sunCol * (0.06 + 0.96 * NdotL) * giSun * uSunIntensity + sunCol * vec3(1.22, 1.28, 1.08) * floatCaust * 1.90 * uSunIntensity + gi.indirect * 0.48) + floatSss * giSun + sunCol * vec3(1.0, 0.95, 0.65) * spec * giSun;
         fragColor = vec4(finishOut(applyUnderwaterFog(lit, vWorldPos, cameraPosition)), 1.0);
       }
     `,
