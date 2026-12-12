@@ -31,7 +31,51 @@ const CAMERA_PRESETS = {
 };
 
 function createUnderwaterAudio() {
-  let ctx = null, masterGain = null, initialized = false, enabled = false;
+  let ctx = null, masterGain = null, oceanLp = null, oceanGain = null, bubGain = null, fallbackGain = null;
+  let plungeBuf = null, initialized = false, enabled = false, loadingOrganic = false;
+  let wasAbove = null, lastPlungeAt = -10, bubbleBoost = 0.0;
+
+  async function loadOrganicBuffers() {
+    if (loadingOrganic || !ctx) return;
+    loadingOrganic = true;
+    const fetchBuf = async (url, fallbackUrl) => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return await ctx.decodeAudioData(await res.arrayBuffer());
+      } catch (_) {
+        const res2 = await fetch(fallbackUrl);
+        if (!res2.ok) throw new Error('HTTP ' + res2.status);
+        return await ctx.decodeAudioData(await res2.arrayBuffer());
+      }
+    };
+    try {
+      const [oceanBuf, bubBuf, spBuf] = await Promise.all([
+        fetchBuf('./assets/audio/ocean_surf.mp3', 'https://upload.wikimedia.org/wikipedia/commons/f/f1/Oceanwavescrushing.ogg'),
+        fetchBuf('./assets/audio/underwater_bubbles.mp3', 'https://upload.wikimedia.org/wikipedia/commons/4/4b/Water_bubbles_chortling.ogg'),
+        fetchBuf('./assets/audio/water_plunge.mp3', 'https://upload.wikimedia.org/wikipedia/commons/8/83/Bathtub_water_splashes.ogg'),
+      ]);
+      plungeBuf = spBuf;
+
+      const oSrc = ctx.createBufferSource();
+      oSrc.buffer = oceanBuf; oSrc.loop = true;
+      oSrc.connect(oceanLp);
+      oSrc.start();
+
+      const bSrc = ctx.createBufferSource();
+      bSrc.buffer = bubBuf; bSrc.loop = true;
+      bSrc.connect(bubGain);
+      bSrc.start();
+
+      // Crossfade smoothly from procedural fallback to real organic field recordings
+      const now = ctx.currentTime;
+      oceanGain.gain.setTargetAtTime(0.85, now, 0.35);
+      if (fallbackGain) fallbackGain.gain.setTargetAtTime(0.0, now, 0.35);
+    } catch (e) {
+      // Offline fallback stays active silently
+    }
+  }
+
   function init() {
     if (initialized) return true;
     try {
@@ -42,6 +86,20 @@ function createUnderwaterAudio() {
       masterGain.gain.value = 0.0;
       masterGain.connect(ctx.destination);
 
+      oceanLp = ctx.createBiquadFilter();
+      oceanLp.type = 'lowpass';
+      oceanLp.frequency.value = 220;
+      oceanLp.Q.value = 0.7;
+      oceanGain = ctx.createGain();
+      oceanGain.gain.value = 0.0;
+      oceanLp.connect(oceanGain);
+      oceanGain.connect(masterGain);
+
+      bubGain = ctx.createGain();
+      bubGain.gain.value = 0.0;
+      bubGain.connect(masterGain);
+
+      // Instant lightweight fallback bed while organic MP3s decode
       const len = ctx.sampleRate * 4;
       const buf = ctx.createBuffer(1, len, ctx.sampleRate);
       const d = buf.getChannelData(0);
@@ -53,16 +111,21 @@ function createUnderwaterAudio() {
         b2 = 0.950 * b2 + w * 0.08;
         d[i] = (b0 + b1 + b2) * 0.12;
       }
-      const src = ctx.createBufferSource();
-      src.buffer = buf; src.loop = true;
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass'; lp.frequency.value = 210;
-      src.connect(lp); lp.connect(masterGain);
-      src.start();
+      const fSrc = ctx.createBufferSource();
+      fSrc.buffer = buf; fSrc.loop = true;
+      const fLp = ctx.createBiquadFilter();
+      fLp.type = 'lowpass'; fLp.frequency.value = 210;
+      fallbackGain = ctx.createGain();
+      fallbackGain.gain.value = 0.7;
+      fSrc.connect(fLp); fLp.connect(fallbackGain); fallbackGain.connect(masterGain);
+      fSrc.start();
+
       initialized = true;
+      loadOrganicBuffers();
       return true;
     } catch (e) { return false; }
   }
+
   return {
     setEnabled(on) {
       enabled = !!on;
@@ -70,9 +133,46 @@ function createUnderwaterAudio() {
       if (!ctx || !masterGain) return false;
       try {
         if (enabled && ctx.state === 'suspended') ctx.resume();
-        masterGain.gain.setTargetAtTime(enabled ? 0.45 : 0.0, ctx.currentTime, 0.35);
+        masterGain.gain.setTargetAtTime(enabled ? 0.58 : 0.0, ctx.currentTime, 0.30);
       } catch (e) {}
       return enabled;
+    },
+    update(camY, waveY, dt = 0.016) {
+      if (!enabled || !ctx || !oceanLp || !bubGain) return;
+      const now = ctx.currentTime;
+      const relY = camY - waveY;
+      // Smooth 0 (air) -> 1 (submerged)
+      const tSub = Math.max(0.0, Math.min(1.0, (0.45 - relY) / 1.0));
+      const submerged = tSub * tSub * (3.0 - 2.0 * tSub);
+
+      // Exponential low-pass sweep: 14000 Hz open coastal surf -> 210 Hz muffled underwater ocean
+      const targetFreq = 14000.0 * Math.pow(210.0 / 14000.0, submerged);
+      oceanLp.frequency.setTargetAtTime(targetFreq, now, 0.12);
+
+      // Trigger organic water plunge splash + bubble rush when crossing from air into water
+      const isAbove = relY > 0.08;
+      if (wasAbove === true && !isAbove && (now - lastPlungeAt) > 1.4) {
+        lastPlungeAt = now;
+        bubbleBoost = 1.0;
+        if (plungeBuf) {
+          try {
+            const pSrc = ctx.createBufferSource();
+            pSrc.buffer = plungeBuf;
+            const pGain = ctx.createGain();
+            pGain.gain.value = 0.72;
+            pSrc.connect(pGain);
+            pGain.connect(masterGain);
+            pSrc.start(now);
+          } catch (e) {}
+        }
+      }
+      wasAbove = isAbove;
+
+      bubbleBoost = Math.max(0.0, bubbleBoost - dt * 0.42);
+      // Subtle ambient underwater bubbles near surface + strong rush right after plunge, silent in air
+      const nearSurfBub = Math.max(0.0, 1.0 - Math.max(0.0, -relY) / 6.0);
+      const targetBub = submerged * (0.08 + 0.14 * nearSurfBub + 0.58 * bubbleBoost);
+      bubGain.gain.setTargetAtTime(targetBub, now, 0.14);
     },
   };
 }
@@ -111,7 +211,12 @@ function initKelpForestScene() {
     const cssPx = Math.max(1, w * h);
     const rawDpr = window.devicePixelRatio || 1;
     if (isMobileDev) {
-      return Math.min(rawDpr, 1.0);
+      // Maintain >=20% canvas-pixel headroom on Adreno 506 (<=255k px vs 322k budget) with crisp FXAA
+      return Math.min(rawDpr, Math.sqrt(255000 / cssPx), 0.89);
+    }
+    if (isLowTierGpu) {
+      // Maintain >=20% canvas-pixel headroom on Intel UHD 600 (<=680k px vs 854k budget) with crisp FXAA
+      return Math.min(rawDpr, Math.sqrt(680000 / cssPx), 0.90);
     }
     return Math.min(rawDpr, 1.2);
   };
@@ -160,7 +265,7 @@ function initKelpForestScene() {
   const _reflMat = new THREE.Matrix4();
   let reflDirty = true;
 
-  const SIM_W = 56.0, SIM_H = 56.0, SIM_CX = 0.0, SIM_CZ = -4.0;
+  const SIM_W = 36.0, SIM_H = 36.0, SIM_CX = 0.0, SIM_CZ = 2.0;
   const simBounds = new THREE.Vector4(SIM_CX, SIM_CZ, 1.0 / SIM_W, 1.0 / SIM_H);
   const gpgpuWater = new GPGPUWater(renderer, isMobileDev ? 192 : 256, SIM_W, SIM_H);
   // Clean undisturbed ocean at startup; interactive ripples & wakes spawn on pointer/touch input
@@ -168,8 +273,9 @@ function initKelpForestScene() {
 
   const rtW = Math.max(1, Math.round(width * curDpr));
   const rtH = Math.max(1, Math.round(height * curDpr));
-  const refW = isMobileDev ? Math.max(1, Math.round(rtW * 0.5)) : rtW;
-  const refH = isMobileDev ? Math.max(1, Math.round(rtH * 0.5)) : rtH;
+  const refScale = isMobileDev ? 0.50 : (isLowTierGpu ? 0.65 : 1.0);
+  const refW = Math.max(1, Math.round(rtW * refScale));
+  const refH = Math.max(1, Math.round(rtH * refScale));
   const refractDepthTex = new THREE.DepthTexture(refW, refH, THREE.UnsignedIntType);
   refractDepthTex.minFilter = THREE.NearestFilter;
   refractDepthTex.magFilter = THREE.NearestFilter;
@@ -181,9 +287,10 @@ function initKelpForestScene() {
     depthTexture: refractDepthTex,
   });
 
-  const waterAndRays = createWaterSurfaceAndRays(fftOcean, reflectRT.texture, false, gpgpuWater.getTexture(), simBounds, refractRT.texture, refractDepthTex);
+  const waterAndRays = createWaterSurfaceAndRays(fftOcean, reflectRT.texture, isMobileDev, gpgpuWater.getTexture(), simBounds, refractRT.texture, refractDepthTex);
   const surfScene = new THREE.Scene();
   surfScene.add(waterAndRays.surfMesh);
+  if (waterAndRays.crestSprayPts) surfScene.add(waterAndRays.crestSprayPts);
 
   // Direct mobile-safe sky scene (eliminates FBO blit black sky on Adreno/Mali GPUs & saves 1 shader program)
   const skyScene = new THREE.Scene();
@@ -306,7 +413,7 @@ function initKelpForestScene() {
     depthTexture: sceneDepthTex,
   });
 
-  const rayScale = isMobileDev ? 0.35 : 0.50;
+  const rayScale = isMobileDev ? 0.28 : 0.42;
   const rayW = Math.max(1, Math.round(rtW * rayScale));
   const rayH = Math.max(1, Math.round(rtH * rayScale));
   const godrayRT = new THREE.WebGLRenderTarget(rayW, rayH, {
@@ -393,7 +500,7 @@ function initKelpForestScene() {
         float cosTheta = dot(rd, sunUp);
         float phase = mix(0.38, 1.25, clamp(hgPhase(cosTheta, 0.68) * 1.85, 0.0, 1.0));
 
-        const int STEPS = ${isMobileDev ? 18 : 28};
+        const int STEPS = ${isMobileDev ? 14 : 22};
         const float MAX_MARCH = 28.0;
         // Adaptive step length + smooth IGN jitter: eliminates mobile depth-slice cloud banding while preserving exact old-gold look
         float stepLen = clamp(marchLen / float(STEPS), 0.12, MAX_MARCH / float(STEPS));
@@ -416,9 +523,9 @@ function initKelpForestScene() {
           float tUp = depthBelow / max(0.30, sunUp.y);
           vec2 surfXZ = p.xz + sunUp.xz * tUp;
 
-          // 1:1 Volumetric Caustic Curtains (1-tap GPU-fast!): exact same surfXZ projection & drift as sampleWorldCaustics!
-          vec2 cUvVol = surfXZ * 0.095 + vec2(uTime * 0.017, uTime * 0.012);
-          float cVolRaw = textureLod(tWorldCaustic, cUvVol, 2.25).r;
+          // 1:1 Volumetric Caustic Curtains (1-tap GPU-fast!): exact same surfXZ projection & drift as sampleWorldCausticsEx!
+          vec2 cUvVol = surfXZ * vec2(0.115, 0.138) + vec2(uTime * 0.009, uTime * 0.007);
+          float cVolRaw = textureLod(tWorldCaustic, cUvVol, 2.85).r;
           float caustPeak = pow(smoothstep(0.24, 0.80, cVolRaw), 1.55);
           ${isLitePerf ? `
           float shaftDensity = caustPeak * 2.65;` : `
@@ -630,6 +737,7 @@ function initKelpForestScene() {
         // waterline, zero camera-Y trigger — air & water share ONE true seam!
         // =====================================================================
         float wd = -2.0;
+        float waveBellyH = 0.0;
         float submergedPx = 1.0;
         float meniscusPrism = 0.0;
         float meniscusCore = 0.0;
@@ -638,13 +746,19 @@ function initKelpForestScene() {
         vec4 dropRes = vec4(0.0);
 
         // Coherent uniform branch: skip per-pixel FFT + Gerstner + lens droplets when deep underwater!
-        if (uCamPos.y > uSurfaceY - 1.2) {
-          vec4 nearClip = uInvViewProj * vec4(vUv * 2.0 - 1.0, -0.999, 1.0);
+        float wlAltFade = 1.0 - smoothstep(0.35, 1.05, abs(uCamPos.y - uSurfaceY));
+        if (uCamPos.y > uSurfaceY - 2.2) {
+          vec4 nearClip = uInvViewProj * vec4(vUv * 2.0 - 1.0, -0.6665, 1.0);
           vec3 nearPos = nearClip.xyz / max(nearClip.w, 1e-5);
           vec3 wNear = sampleNoaaFftOcean(nearPos.xz, 1.0);
-          GerstnerResult gwNear = evalGerstnerGravityWaves(nearPos.xz, uTime, 0.96, 0.20);
-          float localWaveY = uSurfaceY + wNear.x * 1.15 + gwNear.disp.y;
+          GerstnerResult gwNear = evalGerstnerGravityWaves(nearPos.xz, uTime, 0.96, 0.25);
+          float domeSloshP = (0.015 * sin(nearPos.x * 7.2 + nearPos.z * 4.5 + uTime * 1.15)
+                           + 0.008 * cos(nearPos.x * 15.8 - nearPos.z * 8.4 - uTime * 1.65)
+                           + 0.004 * sin(nearPos.x * 29.0 + uTime * 2.1)
+                           + 0.022 * smoothstep(-0.02, 0.22, nearPos.x - uCamPos.x)) * wlAltFade;
+          float localWaveY = uSurfaceY + wNear.x * 1.15 + gwNear.disp.y + domeSloshP;
           wd = nearPos.y - localWaveY;
+          waveBellyH = max(0.0, localWaveY - uCamPos.y);
           float mNoise = clamp(0.5 + 0.26 * sin(vUv.x * 10.5 + uTime * 0.85) + 0.18 * cos(vUv.x * 23.0 - uTime * 1.3), 0.0, 1.0);
           float crestThick = smoothstep(-0.10, 0.88, vUv.x * 2.0 - 1.0);
           float localThick = (0.00104 + 0.00024 * crestThick) * (0.88 + 0.20 * mNoise);
@@ -675,11 +789,29 @@ function initKelpForestScene() {
 
         // 4. Underwater Depth of Field (tDepth-driven optical bokeh, strictly masked to submergedPx)
         float rawDepth = texture(tDepth, sampleUv).r;
-        // Seal any sub-centimeter near-plane crack on coarse mobile ocean mesh right at the meniscus seam
-        if (rawDepth >= 0.9990 && wd > -0.004 && wd < 0.032 && vUv.y < 0.64) {
-          vec2 sealUv = clamp(vec2(sampleUv.x, sampleUv.y + 0.030), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5);
-          if (texture(tDepth, sealUv).r < 0.9990) {
-            col = texture(tDiffuse, sealUv).rgb;
+        // Seal any near-plane crack where surfMesh clips just above wd==0 (uses surfMat's exact postRT.a == 0.0 tag!)
+        float surfTag = texture(tDiffuse, sampleUv).a;
+        if (wlAltFade > 0.05 && surfTag > 0.5 && wd > -0.003 && wd < 0.028 && vUv.y < 0.64) {
+          float gapY = 0.0;
+          for (int si = 1; si <= 7; si++) {
+            float dyTry = float(si) * 0.0055;
+            vec2 tryUv = clamp(vec2(sampleUv.x, sampleUv.y + dyTry), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5);
+            if (texture(tDiffuse, tryUv).a < 0.5) {
+              gapY = dyTry;
+              break;
+            }
+          }
+          if (gapY > 0.0) {
+            // Mirror-fold smoothly across the surfMesh clip edge so real 3D ripples continue seamlessly down into the meniscus
+            float mirOff = min(gapY * 1.65 + 0.003, 0.055);
+            float waveShiftX = 0.004 * sin(sampleUv.x * 38.0 + uTime * 1.2);
+            vec2 sealUv = clamp(vec2(sampleUv.x + waveShiftX, sampleUv.y + mirOff), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5);
+            if (texture(tDiffuse, sealUv).a < 0.5) {
+              col = texture(tDiffuse, sealUv).rgb;
+            } else {
+              vec2 fallbackUv = clamp(vec2(sampleUv.x, sampleUv.y + gapY + 0.004), uTexelSize * 0.5, vec2(1.0) - uTexelSize * 0.5);
+              col = texture(tDiffuse, fallbackUv).rgb;
+            }
           }
         }
         if (submergedPx > 0.02 && rawDepth < 0.9995) {
@@ -760,59 +892,104 @@ ${isLitePerf ? "" : `        // Perceptual HDR-safe FXAA edge smoothing (Reinhar
             }
           }
           vec3 rayVal = raySum / max(wSum, 1e-4);`}
-          float nearSplitSurf = smoothstep(uSurfaceY - 2.2, uSurfaceY - 0.8, uCamPos.y);
-          float underOnlyMask = mix(1.0, texture(tDiffuse, sampleUv).a, nearSplitSurf);
-          col += rayVal * 1.05 * submergedPx * underOnlyMask * smoothstep(-0.001, -0.010, wd);
+          // Mask godrays strictly to submerged side of the single waterline (wd < 0), never creating a second cutout line at surfMesh backside!
+          col += rayVal * 1.05 * submergedPx * smoothstep(-0.002, -0.018, wd);
         }
 
         // =========================================================================
-        // OPTICAL DOME-PORT MENISCUS (Single Source of Truth: surfMesh postRT.a == 0.0)
-        // Mathematically impossible to produce a ghost double waterline: strictly derived
-        // from the actual rendered 3D surfMesh-to-underwater silhouette near the dome port!
+        // SEAMLESS OUT-OF-FOCUS DOME-PORT MENISCUS + BACKSIDE TIR WEDGE (image_2d62c6.jpg)
+        // Fuses the live 3D above-water ocean surface mesh directly into the softly blurred
+        // translucent aqua-to-deep-teal TIR underside with ZERO hard seam line or noisy chop!
         // =========================================================================
-        if (uGodrayEnabled > 0.5) {
-          // Hardware mipmap optical bokeh probe: surfMesh (a=0) above, underwater (a=1) below -> true dome-port waterline!
-          vec2 ts = uTexelSize;
-          vec2 uvUp1 = clamp(sampleUv + vec2(0.0,  22.0 * ts.y), ts * 0.5, vec2(1.0) - ts * 0.5);
-          vec2 uvDn1 = clamp(sampleUv + vec2(0.0, -22.0 * ts.y), ts * 0.5, vec2(1.0) - ts * 0.5);
-          float aUp1 = textureLod(tDiffuse, uvUp1, 2.5).a;
-          float aDn1 = textureLod(tDiffuse, uvDn1, 2.5).a;
-          // Strictly POSITIVE only where surfMesh (a=0) sits above underwater (a=1); horizon is negative -> 0!
-          float wlProbe = clamp(aDn1 - aUp1, 0.0, 1.0);
-          if (wlProbe > 0.02) {
-            float dUp = linearizeDepth(texture(tDepth, uvUp1).r);
-            // Activate strictly when water surface is touching the dome-port glass (< 3.0m from camera)
-            float nearDome = smoothstep(3.4, 0.9, dUp);
-            if (nearDome > 0.01) {
-              // Ultra-creamy hardware-filtered mipmap Gaussian bokeh (zero sharp polygon facets or discrete tap banding!)
-              vec4 bMid  = textureLod(tDiffuse, sampleUv, 3.0);
-              vec4 bWide = textureLod(tDiffuse, sampleUv, 4.1);
-              vec4 bUp   = textureLod(tDiffuse, clamp(sampleUv + vec2(0.0,  9.0 * ts.y), ts * 0.5, vec2(1.0) - ts * 0.5), 3.3);
-              vec4 bDn   = textureLod(tDiffuse, clamp(sampleUv + vec2(0.0, -9.0 * ts.y), ts * 0.5, vec2(1.0) - ts * 0.5), 3.3);
-              vec4 bokeh = bMid * 0.34 + bWide * 0.32 + (bUp + bDn) * 0.17;
+        if (uGodrayEnabled > 0.5 && wlAltFade > 0.005 && wd > -0.115 && wd < 0.022) {
+          float crestOpen = smoothstep(0.001, 0.044, waveBellyH);
+          float menWave = 0.0012 * sin(vUv.x * 11.0 + uTime * 0.75) + 0.0006 * cos(vUv.x * 21.0 - uTime * 1.05);
+          // Smooth, continuous optical depth: slim translucent aqua lip on left/center, opening seamlessly into deep teal TIR wedge on right
+          float botDepth = 0.012 + crestOpen * 0.058 + menWave * (0.35 + 0.65 * crestOpen);
+          float topBlur  = 0.0036 + crestOpen * 0.0022;
 
-              float aBlur = clamp(bokeh.a, 0.0, 1.0);
-              // Smooth bell peaking at 1.0 right on the exact 3D surfMesh silhouette, feathering organically over ~24px!
-              float menCore = pow(clamp(4.0 * aBlur * (1.0 - aBlur), 0.0, 1.0), 0.78) * nearDome;
+          if (wd > -botDepth && wd < topBlur) {
+            float tDown = clamp(-wd / max(botDepth, 1e-4), 0.0, 1.0); // 0 at waterline, 1 at bottom of TIR wedge
+            float tUp   = clamp( wd / max(topBlur,  1e-4), 0.0, 1.0); // 0 at waterline, 1 above into sharp 3D waves
 
-              // 1. Dissolve razor-sharp 3D clip completely into creamy out-of-focus dome-port lens bokeh
-              col = mix(col, bokeh.rgb, clamp(menCore * 0.96, 0.0, 0.96));
+            // Depth-test against foreground kelp so closer stalks stay cleanly in front of the receding TIR underside
+            float rawZ = texture(tDepth, sampleUv).r;
+            float linZ = (rawZ < 0.9999) ? (0.16 * 300.0) / max(300.0 - rawZ * (300.0 - 0.16), 1e-4) : 300.0;
+            float waveZ = mix(0.32, 6.2, tDown * tDown);
+            float depthOcc = (wd < 0.0) ? smoothstep(waveZ * 0.62, waveZ * 1.15, linZ) : 1.0;
 
-              // 2. Natural 3-Layer Acrylic Dome-Port Meniscus (matching waterline-transition.webp):
-              //    (a) Velvety defocused deep emerald-teal internal-reflection bead through the core
-              float menBead = smoothstep(0.18, 0.50, aBlur) * smoothstep(0.86, 0.50, aBlur) * nearDome;
-              vec3 deepGlassTeal = mix(bokeh.rgb * vec3(0.32, 0.68, 0.72), vec3(0.02, 0.24, 0.29), 0.42);
-              col = mix(col, deepGlassTeal, menBead * 0.48);
+            // Silky out-of-focus envelope: feathers invisibly UP into the 3D water surface mesh and DOWN into clear underwater
+            float envTop = 1.0 - smoothstep(0.0, 1.0, tUp);
+            envTop = envTop * envTop * (3.0 - 2.0 * envTop);
+            float envBot = 1.0 - smoothstep(0.32, 1.0, tDown);
+            envBot = envBot * envBot;
+            float menEnv = ((wd >= 0.0) ? envTop : envBot) * depthOcc * wlAltFade;
 
-              //    (b) Soft, translucent sunlit aqua-silver sheen along the upper curve (never a chalky painted white line!)
-              float menUpperLip = smoothstep(0.06, 0.30, aBlur) * smoothstep(0.56, 0.30, aBlur) * nearDome;
-              float lipSun = 0.58 + 0.52 * exp(-pow((vUv.x - 0.50) / 0.30, 2.0));
-              vec3 softAquaSheen = mix(bokeh.rgb * 1.15, vec3(0.56, 0.84, 0.88), 0.36);
-              col = mix(col, softAquaSheen, clamp(menUpperLip * 0.36 * lipSun, 0.0, 0.46));
+            if (menEnv > 0.004) {
+              // Broad, silky, out-of-focus ocean swells matching the live NOAA FFT waves (zero busy high-freq chop!)
+              float perspZ = 1.0 / (0.18 + (1.0 - tDown) * 0.82);
+              vec2 wCeil = vec2(vUv.x * 2.8 + uCamPos.x * 0.30, perspZ * 1.65 - uTime * 0.24);
+              vec3 fftC = sampleNoaaFftOcean(vec2(wCeil.x * 1.35, wCeil.y * 2.20), 1.0);
+              float broadSwell = fftC.z * 1.15 + 0.24 * sin(wCeil.x * 3.4 + wCeil.y * 6.0 + fftC.x * 2.8);
+              float broadTiltX = fftC.y * 0.72 + 0.16 * cos(wCeil.x * 3.4 + wCeil.y * 6.0);
+              float farDamp = 1.0 - smoothstep(0.55, 1.0, tDown) * 0.55;
+              float ripSlope = broadSwell * farDamp;
+              float ripTiltX = broadTiltX * farDamp;
 
-              //    (c) Lower translucent turquoise optical feather melting smoothly into underwater depth
-              float menLower = smoothstep(0.46, 0.76, aBlur) * smoothstep(0.99, 0.76, aBlur) * nearDome;
-              col = mix(col, mix(bokeh.rgb, vec3(0.04, 0.42, 0.48), 0.24), menLower * 0.32);
+              // 1. Live 3D water surface sample right ABOVE wd==0 (out-of-focus dome-port lens blur so surface mesh fuses seamlessly!)
+              float surfReach = (wd < 0.0) ? (tDown * botDepth * 0.85 + 0.005) : 0.0025;
+              vec2 surfSampleUv = clamp(
+                sampleUv + vec2(ripTiltX * 0.008, surfReach + ripSlope * 0.008),
+                uTexelSize * 2.0, vec2(1.0) - uTexelSize * 2.0
+              );
+              if (texture(tDiffuse, surfSampleUv).a > 0.5) {
+                vec2 liftedUv = clamp(vec2(surfSampleUv.x, surfSampleUv.y + 0.032), uTexelSize * 2.0, vec2(1.0) - uTexelSize * 2.0);
+                if (texture(tDiffuse, liftedUv).a < 0.5) surfSampleUv = liftedUv;
+              }
+              float lipBlurLod = mix(0.85, 1.85, 1.0 - tUp) + tDown * 0.55;
+              vec3 rawSurfBleed = textureLod(tDiffuse, surfSampleUv, lipBlurLod).rgb;
+              // Keep lip purely aquatic turquoise-aqua even where the right wave rises near bright sky
+              vec3 aquaCap = vec3(0.18, 0.68, 0.74);
+              float skyBleedMask = smoothstep(0.62, 0.95, rawSurfBleed.r) * smoothstep(0.65, 0.95, rawSurfBleed.b);
+              vec3 surfaceBleed = mix(rawSurfBleed, mix(rawSurfBleed * vec3(0.45, 0.92, 0.98), aquaCap, 0.55), skyBleedMask);
+
+              // 2. Softly blurred underwater scene + inverted TIR reflection from BELOW wd==0 (like the reflected fish in image_2d62c6.jpg!)
+              vec2 underRefrUv = clamp(
+                sampleUv + vec2(ripTiltX * 0.012, -0.006 + ripSlope * 0.014),
+                uTexelSize * 2.0, vec2(1.0) - uTexelSize * 2.0
+              );
+              vec3 refrUnder = textureLod(tDiffuse, underRefrUv, 0.85 + tDown * 0.75).rgb;
+
+              float mirDrop = 0.032 + (1.0 - tDown) * (0.055 + 0.145 * crestOpen);
+              vec2 mirUv = clamp(
+                vec2(sampleUv.x + ripTiltX * 0.014, sampleUv.y - mirDrop + ripSlope * 0.018),
+                uTexelSize * 2.0, vec2(1.0) - uTexelSize * 2.0
+              );
+              vec3 mC = textureLod(tDiffuse, mirUv, 1.85 + tDown * 0.65).rgb;
+              vec3 mS = textureLod(tDiffuse, clamp(mirUv + vec2(0.014, -0.005), uTexelSize * 2.0, vec2(1.0) - uTexelSize * 2.0), 2.45 + tDown * 0.65).rgb;
+              vec3 softRefl = min(mC * 0.58 + mS * 0.42, vec3(1.25));
+
+              // 3. Seamless Maldives/Caribbean aquatic gradient:
+              //    - Top lip (tDown ~ 0): bright translucent turquoise-aqua bleeding directly from the 3D surface mesh
+              //    - Mid-to-deep TIR wedge (tDown ~ 0.15..0.85): rich, smooth deep oceanic teal-blue with soft underwater reflection
+              float lipToTir = smoothstep(0.0, 0.28, tDown);
+              vec3 deepTealTir = mix(vec3(0.008, 0.25, 0.37), vec3(0.003, 0.15, 0.25), smoothstep(-0.35, 0.45, -ripSlope));
+              // Blend inverted underwater reflection softly into the deep ocean-teal TIR volume
+              vec3 tirVolume = mix(deepTealTir, softRefl * vec3(0.64, 0.94, 1.02), 0.46 + 0.18 * (1.0 - tDown));
+              // Mix in clear refracted underwater scene toward the lower Snell feather so it dissolves invisibly into the kelp corridor
+              tirVolume = mix(tirVolume, refrUnder * vec3(0.86, 1.00, 1.04), smoothstep(0.38, 0.95, tDown) * 0.72);
+
+              // Seamless connection right across wd==0: surface wave color bleeds softly into the turquoise meniscus lip, then into deep teal TIR
+              vec3 lipAqua = mix(surfaceBleed, surfaceBleed * vec3(0.72, 1.04, 1.06) + vec3(0.015, 0.14, 0.17), 0.35);
+              vec3 fusedCol = (wd >= 0.0)
+                ? mix(lipAqua, surfaceBleed, smoothstep(0.0, 0.85, tUp))
+                : mix(lipAqua, tirVolume, lipToTir);
+
+              // Gentle sunlit translucent turquoise scatter along the upper curved lip (NO dark line, NO sharp white dots!)
+              float lipGlow = exp(-pow((wd + 0.0018) / (0.0042 + 0.0030 * crestOpen), 2.0));
+              fusedCol += vec3(0.04, 0.19, 0.21) * lipGlow * (0.45 + 0.35 * crestOpen);
+
+              col = mix(col, fusedCol, menEnv * 0.94);
             }
           }
         }
@@ -821,9 +998,40 @@ ${isLitePerf ? "" : `        // Perceptual HDR-safe FXAA edge smoothing (Reinhar
         float shaftCoord = (vUv.x - 0.52) + max(0.0, -wd) * 0.55;
         float shaftEnv = exp(-pow(shaftCoord / 0.24, 2.0));
         float shaftStripes = 0.52 + 0.28 * sin(shaftCoord * 36.0 + uTime * 0.8) + 0.20 * cos(shaftCoord * 68.0 - uTime * 1.15);
-        float shaftSurfMask = mix(1.0, texture(tDiffuse, sampleUv).a, smoothstep(uSurfaceY - 2.2, uSurfaceY - 0.8, uCamPos.y));
-        float subSurfaceShaft = smoothstep(0.0, -0.025, wd) * exp(-max(0.0, -wd) * 14.0) * shaftEnv * shaftStripes * shaftSurfMask;
+        float subSurfaceShaft = smoothstep(-0.002, -0.030, wd) * exp(-max(0.0, -wd) * 14.0) * shaftEnv * shaftStripes;
         col += vec3(0.08, 0.22, 0.24) * subSurfaceShaft;
+
+        // Cinematic air-to-water submersion veil & rising plunge micro-bubbles (active ONLY during active dive breach, zero impact on Split View where uLensWetness==0)
+        if (uLensWetness > 0.02 && uCamPos.y > uSurfaceY - 2.6 && uCamPos.y < uSurfaceY + 0.35) {
+          float plungeEnv = exp(-pow((uCamPos.y - (uSurfaceY - 0.42)) / 0.72, 2.0)) * clamp(uLensWetness, 0.0, 1.0) * submergedPx;
+          if (plungeEnv > 0.005) {
+            // Soft backlit turquoise aerated water-sheet scatter + edge vignette bloom
+            float edgeGlow = smoothstep(0.18, 0.78, length(vUv - 0.5));
+            float caustWave = 0.5 + 0.5 * sin(vUv.x * 16.0 + uTime * 2.2 + sin(vUv.y * 12.0 - uTime * 1.6));
+            col = mix(col, col * vec3(0.92, 1.08, 1.12) + vec3(0.04, 0.24, 0.29) * (0.45 + 0.55 * caustWave), plungeEnv * (0.24 + 0.22 * edgeGlow));
+            // Rising translucent micro-bubbles swept past the dome port during plunge
+            vec2 bAspect = vec2(1.777, 1.0);
+            float bubSpec = 0.0;
+            for (int bi = 0; bi < 2; bi++) {
+              float scale = (bi == 0) ? 14.0 : 24.0;
+              vec2 buv = vUv * bAspect * scale + vec2(sin(uTime * 1.3 + float(bi) * 3.1) * 0.35, -uTime * (2.4 + float(bi) * 1.4));
+              vec2 bid = floor(buv);
+              vec2 bf = fract(buv) - 0.5;
+              float h1 = fract(sin(dot(bid, vec2(127.1, 311.7))) * 43758.5453);
+              float h2 = fract(sin(dot(bid, vec2(269.5, 183.3))) * 43758.5453);
+              float h3 = fract(sin(dot(bid, vec2(419.2, 371.9))) * 43758.5453);
+              if (h1 > 0.64) {
+                vec2 center = (vec2(h2, h3) - 0.5) * 0.55;
+                float r = mix(0.05, 0.14, fract(h1 * 13.7));
+                float d = length(bf - center);
+                float rim = smoothstep(r, r * 0.68, d) * smoothstep(r * 0.15, r * 0.78, d);
+                float glint = smoothstep(r * 0.45, 0.0, length(bf - center - vec2(-r * 0.28, r * 0.28)));
+                bubSpec += (rim * 0.36 + glint * 0.68) * smoothstep(0.64, 0.95, h1);
+              }
+            }
+            col += vec3(0.68, 0.96, 1.00) * bubSpec * plungeEnv * 0.62;
+          }
+        }
         // =========================================================================
         // UNIFIED SINGLE-MESH WATER SURFACE (no 2D TIR overlay)
         // STRICT USER RULES: ZERO albedo texture! ZERO olive tint! Darkened water backside + blurry glowing reflection!
@@ -1055,7 +1263,7 @@ ${isLitePerf ? "" : `        // Perceptual HDR-safe FXAA edge smoothing (Reinhar
     camera.updateProjectionMatrix();
     const nW = Math.max(1, Math.round(w * curDpr));
     const nH = Math.max(1, Math.round(h * curDpr));
-    refractRT.setSize(isMobileDev ? Math.max(1, Math.round(nW * 0.5)) : nW, isMobileDev ? Math.max(1, Math.round(nH * 0.5)) : nH);
+    refractRT.setSize(Math.max(1, Math.round(nW * refScale)), Math.max(1, Math.round(nH * refScale)));
     postRT.setSize(nW, nH);
     godrayRT.setSize(Math.max(1, Math.round(nW * rayScale)), Math.max(1, Math.round(nH * rayScale)));
     postMat.uniforms.uTexelSize.value.set(1.0 / nW, 1.0 / nH);
@@ -1116,7 +1324,7 @@ ${isLitePerf ? "" : `        // Perceptual HDR-safe FXAA edge smoothing (Reinhar
   function triggerClickRipple(clientX, clientY) {
     const hit = intersectWater(clientX, clientY);
     if (!hit || hit.u === null) return false;
-    pendingWaterOps.push({ type: 0, u0: hit.u, v0: hit.v, r: 0.95, s: -0.26 });
+    pendingWaterOps.push({ type: 0, u0: hit.u, v0: hit.v, r: 0.36, s: -0.15 });
     return true;
   }
 
@@ -1131,12 +1339,12 @@ ${isLitePerf ? "" : `        // Perceptual HDR-safe FXAA edge smoothing (Reinhar
       if (lastHitX > 500) { lastHitX = hit.x; lastHitZ = hit.z; return; }
       const vx = hit.x - lastHitX, vz = hit.z - lastHitZ;
       const moveDist = Math.hypot(vx, vz);
-      if (nowMs - lastWakeMs > 18 && moveDist > 0.04) {
+      if (nowMs - lastWakeMs > 22 && moveDist > 0.08) {
         const prevUv = worldToSimUv(lastHitX, lastHitZ);
         lastWakeMs = nowMs; lastHitX = hit.x; lastHitZ = hit.z;
         if (prevUv && pendingWaterOps.length < 4) {
-          const strength = (isTouch ? -0.16 : -0.13) * (0.78 + 0.45 * speed);
-          pendingWaterOps.push({ type: 1, u0: prevUv[0], v0: prevUv[1], u1: hit.u, v1: hit.v, r: 0.50, s: strength });
+          const strength = (isTouch ? -0.085 : -0.072) * (0.65 + 0.55 * speed);
+          pendingWaterOps.push({ type: 1, u0: prevUv[0], v0: prevUv[1], u1: hit.u, v1: hit.v, r: 0.24, s: strength });
         }
       }
     } else {
@@ -1152,12 +1360,12 @@ ${isLitePerf ? "" : `        // Perceptual HDR-safe FXAA edge smoothing (Reinhar
     if (hit && hit.x !== null) {
       lastHitX = hit.x; lastHitZ = hit.z; lastPtrX = hit.nx; lastPtrY = hit.ny;
       if (orbitLocked && pendingWaterOps.length < 4) {
-        pendingWaterOps.push({ type: 0, u0: hit.u, v0: hit.v, r: 0.72, s: -0.20 });
+        pendingWaterOps.push({ type: 0, u0: hit.u, v0: hit.v, r: 0.36, s: -0.15 });
       }
     }
   }, { passive: true });
   window.addEventListener('pointerup', (e) => {
-    if (Math.hypot(e.clientX - downX, e.clientY - downY) < 10) triggerClickRipple(e.clientX, e.clientY);
+    if (!orbitLocked && Math.hypot(e.clientX - downX, e.clientY - downY) < 10) triggerClickRipple(e.clientX, e.clientY);
     ptrActive = false; lastHitX = 999; lastHitZ = 999;
   }, { passive: true });
   window.addEventListener('pointercancel', () => { ptrActive = false; lastHitX = 999; lastHitZ = 999; }, { passive: true });
@@ -1178,6 +1386,7 @@ ${isLitePerf ? "" : `        // Perceptual HDR-safe FXAA edge smoothing (Reinhar
   let elapsed = 0;
   let lastFftUpdate = -1;
   let lensWetness = 0.0;
+  let loopPaused = false;
 
   const telemetry = {
     drawCalls: 0,
@@ -1200,8 +1409,8 @@ ${isLitePerf ? "" : `        // Perceptual HDR-safe FXAA edge smoothing (Reinhar
         const cy = rect.top + (-(y0 + (y1 - y0) * f) * 0.5 + 0.5) * rect.height;
         const hit = intersectWater(cx, cy);
         if (hit && hit.u !== null) {
-          if (prev) gpgpuWater.addCapsuleWake(prev[0], prev[1], hit.u, hit.v, 0.52, -0.18);
-          else gpgpuWater.addDrop(hit.u, hit.v, 0.85, -0.24);
+          if (prev) gpgpuWater.addCapsuleWake(prev[0], prev[1], hit.u, hit.v, 0.24, -0.085);
+          else gpgpuWater.addDrop(hit.u, hit.v, 0.36, -0.15);
           prev = [hit.u, hit.v];
         }
       }
@@ -1232,6 +1441,19 @@ ${isLitePerf ? "" : `        // Perceptual HDR-safe FXAA edge smoothing (Reinhar
       panel.style.display = 'none';
       dock.style.display = 'none';
     },
+    setPaused: (v) => { loopPaused = !!v; },
+    setPose: (px, py, pz, tx, ty, tz) => {
+      activePreset = 'corridor';
+      camAnim = null;
+      reflDirty = true;
+      camera.position.set(px, py, pz);
+      controls.target.set(tx, ty, tz);
+      camera.lookAt(tx, ty, tz);
+      controls.update();
+    },
+    stepFrame: (dtSec = 1 / 24) => {
+      renderFrame(dtSec);
+    },
   };
   window.__SCENE_TELEMETRY__ = telemetry;
 
@@ -1242,8 +1464,13 @@ ${isLitePerf ? "" : `        // Perceptual HDR-safe FXAA edge smoothing (Reinhar
 
   function animate(now) {
     requestAnimationFrame(animate);
+    if (loopPaused) return;
     const dt = Math.min(0.05, Math.max(0.001, (now - lastT) * 0.001));
     lastT = now;
+    renderFrame(dt);
+  }
+
+  function renderFrame(dt) {
     elapsed += dt;
     KELP_UNIFORMS.uTime.value = elapsed;
 
@@ -1261,22 +1488,23 @@ ${isLitePerf ? "" : `        // Perceptual HDR-safe FXAA edge smoothing (Reinhar
         const h = container.clientHeight || window.innerHeight;
         const nW = Math.max(1, Math.round(w * curDpr));
         const nH = Math.max(1, Math.round(h * curDpr));
-        refractRT.setSize(isMobileDev ? Math.max(1, Math.round(nW * 0.5)) : nW, isMobileDev ? Math.max(1, Math.round(nH * 0.5)) : nH);
+        refractRT.setSize(Math.max(1, Math.round(nW * refScale)), Math.max(1, Math.round(nH * refScale)));
         postRT.setSize(nW, nH);
         godrayRT.setSize(Math.max(1, Math.round(nW * rayScale)), Math.max(1, Math.round(nH * rayScale)));
         postMat.uniforms.uTexelSize.value.set(1.0 / nW, 1.0 / nH);
       }
     }
 
-    if (frameCount === 0 || (!isLitePerf && (elapsed - lastFftUpdate >= 0.033))) {
+    const needRefractEarly = (activePreset === 'split') || (camera.position.y > SURFACE_Y - 2.4);
+    const fftInterval = isMobileDev ? (needRefractEarly ? 0.033 : 0.050) : 0.0;
+    if (frameCount === 0 || (!isLitePerf && (elapsed - lastFftUpdate >= fftInterval))) {
       lastFftUpdate = elapsed;
       fftOcean.update(elapsed);
     }
     const showSpray = (activePreset !== 'split') && (camera.position.y > SURFACE_Y - 1.5);
     gpgpuSpray.points.visible = showSpray;
     if (showSpray) gpgpuSpray.update(dt, elapsed);
-    const needRefractEarly = (activePreset === 'split') || (camera.position.y > SURFACE_Y - 2.4);
-    if (!isLitePerf || needRefractEarly) {
+    if (needRefractEarly || pendingWaterOps.length > 0) {
       flushPendingWaterOps();
       if (gpgpuWater.advance(dt)) waterAndRays.surfMat.uniforms.uWaterSim.value = gpgpuWater.getTexture();
     }
@@ -1300,7 +1528,7 @@ ${isLitePerf ? "" : `        // Perceptual HDR-safe FXAA edge smoothing (Reinhar
     // Stage 7: Altitude-gated reflection skip (locked off in split view & ±2.4m band so big swells never flicker!)
     const isCameraAbove = (activePreset !== 'split') && (camera.position.y > SURFACE_Y + 2.4);
     const needReflectPass = !isCameraAbove && (activePreset === "split" || camera.position.y > SURFACE_Y - 1.5);
-    if (needReflectPass && (reflDirty || (frameCount % (isMobileDev ? 4 : 2) === 0))) {
+    if (needReflectPass && (reflDirty || !isMobileDev || (frameCount % 4 === 0))) {
       reflDirty = false;
       camera.updateMatrixWorld();
       camera.getWorldDirection(_camDir);
@@ -1341,7 +1569,12 @@ ${isLitePerf ? "" : `        // Perceptual HDR-safe FXAA edge smoothing (Reinhar
         if (waterAndRays.directSkyMat && waterAndRays.directSkyMat.uniforms.uInvViewProj) {
           waterAndRays.directSkyMat.uniforms.uInvViewProj.value.copy(_invViewProj);
         }
-        waterAndRays.surfMat.depthWrite = true;
+        if (waterAndRays.meniscusRibbonMesh) {
+          if (waterAndRays.meniscusRibbonMesh.parent !== surfScene) surfScene.add(waterAndRays.meniscusRibbonMesh);
+          waterAndRays.meniscusRibbonMesh.visible = false;
+          waterAndRays.meniscusRibbonMat.uniforms.uInvViewProj.value.copy(_invViewProj);
+        }
+        waterAndRays.surfMat.depthWrite = isCameraAbove;
         waterAndRays.surfMat.depthTest = true;
       }
     }
@@ -1353,16 +1586,22 @@ ${isLitePerf ? "" : `        // Perceptual HDR-safe FXAA edge smoothing (Reinhar
       waterAndRays.surfMat.blending = THREE.CustomBlending;
       KELP_UNIFORMS.uDirectOut.value = 0.0;
       if (liteShaftMesh) liteShaftMesh.visible = false;
-      // In Split View (!isCameraAbove), scene renders in full detail to postRT immediately after;
-      // skipping fine understory seagrass blades in the mip-blurred refractRT pass saves ~65k p95 tris with zero visual loss!
-      const hideUnderstoryInRefract = !isCameraAbove && understory && understory.group;
-      if (hideUnderstoryInRefract) understory.group.visible = false;
+      // Skip deep-seabed understory (~65k tris) & small fish (~12k tris) in the Snell-blurred refractRT pass (saves ~77k tris on Intel UHD 600 with zero visual loss!)
+      // Also disable refractRT mipmap generation in Air View (only Split View TIR reads refractRT mipmaps!)
+      refractRT.texture.generateMipmaps = !isCameraAbove;
+      refractRT.texture.minFilter = isCameraAbove ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter;
+      const hideUnderInRefract = !!(understory && understory.group);
+      const hideFishInRefract = !!(marineLife && marineLife.group);
+      if (hideUnderInRefract) understory.group.visible = false;
+      if (hideFishInRefract) marineLife.group.visible = false;
       renderer.setRenderTarget(refractRT);
       renderer.render(scene, camera);
-      if (hideUnderstoryInRefract) understory.group.visible = true;
+      if (hideUnderInRefract) understory.group.visible = true;
+      if (hideFishInRefract) marineLife.group.visible = true;
       mainDraws += renderer.info.render.calls;
       mainTris += renderer.info.render.triangles;
       renderer.setRenderTarget(postRT);
+      if (waterAndRays.crestSprayPts) waterAndRays.crestSprayPts.visible = isCameraAbove;
       if (isCameraAbove) {
         // Pure above-water: render sky dome directly into postRT (zero FBO blit NaN/black sky on mobile) + ocean surface & spray
         renderer.render(skyScene, camera);
@@ -1419,6 +1658,7 @@ ${isLitePerf ? "" : `        // Perceptual HDR-safe FXAA edge smoothing (Reinhar
 
     // Subsystem 11: World-space lens wetness charge (underwater/waterline) & smooth evaporation in air
     const camWaveY = SURFACE_Y + fftOcean.sampleTotalHeight(camera.position.x, camera.position.z, elapsed, KELP_UNIFORMS.uCurrentStr.value);
+    audioEngine.update(camera.position.y, camWaveY, dt);
     if (camera.position.y < camWaveY + 0.25) {
       lensWetness = Math.min(1.0, lensWetness + dt * 3.5);
     } else {
